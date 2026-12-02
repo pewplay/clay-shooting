@@ -1,0 +1,64 @@
+{
+  "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
+  "title": "Clay Shooting",
+  "description": "Shoot flying clay targets over the English countryside in Trap and Skeet: two shots per throw, 25 clays per round. Free in your browser.",
+  "about": "Clay Shooting puts a shotgun in your hands on a sunny shooting ground, with rolling green hills, a line of trees and a wooden fence in front of you. Call pull and an orange clay target flies out across the sky in true 3D, shrinking as it travels away and dropping under gravity. Tap it to fire.\n\nIn Trap, single clays are thrown from a bunker in front of you and fly away at different angles, so you must be quick before they get too small. In Skeet, clays are launched from a high house on the left and a low house on the right, often as pairs that cross each other in mid-air. You have two cartridges for every throw, so a miss with the first barrel can still be saved with the second.\n\nA hit shatters the clay into fragments and a puff of orange dust. Each round has twenty-five clays, and your scorecard fills in as you go. Hit streaks and first-barrel kills earn extra points.",
+  "howToPlay": "When a clay flies out, tap or click on it to shoot. You have two shots per throw. The clay gets smaller as it flies away, so shoot early. Hit as many of the 25 clays in a round as you can.",
+  "controls": [
+    {
+      "input": "Tap / click",
+      "action": "Shoot at that point"
+    },
+    {
+      "input": "Mouse",
+      "action": "Aim the crosshair"
+    },
+    {
+      "input": "Space",
+      "action": "Fire at the crosshair"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause"
+    }
+  ],
+  "tips": [
+    "Shoot while the clay is still large and close.",
+    "In Skeet, take the first clay quickly to have time for the second.",
+    "Aim slightly ahead of a fast crossing clay.",
+    "Consecutive hits build a streak worth extra points."
+  ],
+  "faq": [
+    {
+      "question": "Is Clay Shooting free to play?",
+      "answer": "Yes. Clay Shooting is free and runs in your browser, with no download or account."
+    },
+    {
+      "question": "What is the difference between Trap and Skeet?",
+      "answer": "Trap throws single clays away from you at different angles; Skeet throws clays from two towers on the sides, often in crossing pairs."
+    },
+    {
+      "question": "How many shots do I get?",
+      "answer": "Two shots for every throw, whether it is a single clay or a pair."
+    }
+  ],
+  "category": "Sports",
+  "tags": [
+    "shooting",
+    "clay pigeon",
+    "skeet",
+    "trap",
+    "aim"
+  ],
+  "author": "PewPlay",
+  "playMode": "SinglePlayer",
+  "orientation": "any",
+  "cover": "cover.jpg",
+  "screenshots": [
+    "screenshots/1.jpg",
+    "screenshots/2.jpg",
+    "screenshots/3.jpg"
+  ],
+  "added": "2026-12-01",
+  "draft": false
+}

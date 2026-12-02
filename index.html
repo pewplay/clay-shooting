@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Clay Shooting</title>
+  <link rel="stylesheet" href="style.css">
+  <style>:root { --bg: #6aa0d0; --accent: #e8762a; }</style>
+</head>
+<body>
+  <main id="game-container">
+    <canvas id="game" aria-label="Clay Shooting game area"></canvas>
+
+    <div class="topbar">
+      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
+      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+    </div>
+
+    <!-- Menu / pausa / fine partita -->
+    <div id="overlay" class="overlay">
+      <div class="overlay-content">
+        <h1 id="overlay-title"></h1>
+        <p id="overlay-text"></p>
+        <div id="overlay-choices"></div>
+        <div id="overlay-buttons"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
+  <script>window.PP_INFO = {"howToPlay": "When a clay flies out, tap or click on it to shoot. You have two shots per throw. The clay gets smaller as it flies away, so shoot early. Hit as many of the 25 clays in a round as you can.", "controls": [{"input": "Tap / click", "action": "Shoot at that point"}, {"input": "Mouse", "action": "Aim the crosshair"}, {"input": "Space", "action": "Fire at the crosshair"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["Shoot while the clay is still large and close.", "In Skeet, take the first clay quickly to have time for the second.", "Aim slightly ahead of a fast crossing clay.", "Consecutive hits build a streak worth extra points."]};</script>
+  <script src="kit.js"></script>
+  <script src="art.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
