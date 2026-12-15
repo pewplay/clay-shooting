@@ -433,24 +433,82 @@
     };
   }
   function broadcast(lastThrow) { if (room) room.replaceState(snapshot(lastThrow)); }
+  /* Host-side turn advance, valid for either first shooter (rematch swaps
+     it): first of the pair hands over, second closes the throw round. */
+  function hostAdvance() {
+    if (S.turnPos === 0) { S.turnPos = 1; return; }
+    S.turnPos = 0; S.r++;
+    if (S.r >= S.throws.length) {
+      S.over = true;
+      S.winner = S.hits[0] !== S.hits[1] ? (S.hits[0] > S.hits[1] ? 0 : 1)
+        : S.scores[0] !== S.scores[1] ? (S.scores[0] > S.scores[1] ? 0 : 1) : -1;
+    }
+  }
   function onlineThrowDone() {
     var shots = S.shotsRec.slice(), r = S.r;
     if (room.isHost) {
-      // host shot: hand the same throw to the guest
-      S.turnPos = 1; S.phase = 'waitpeer';
+      // host shot: hand the same throw to the guest (or close the duel)
+      hostAdvance();
       broadcast({ slot: 0, r: r, shots: shots });
-      announce('Your throw is done. Rival shoots the same clays.');
+      if (S.over) { S.phase = 'over'; gameOverPanel(); }
+      else {
+        S.phase = 'waitpeer';
+        announce('Your throw is done. Rival shoots the same clays.');
+      }
     } else {
       S.phase = 'waitpeer';
       sendToHost({ k: 'throw', r: r, shots: shots });
       announce('Throw sent. Waiting for your rival.');
     }
   }
+  /* RTDB relay: Firebase deletes null/empty arrays and returns sparse
+     arrays as numeric-keyed objects, so every received snapshot/payload
+     is normalized on receipt (logs [[],[]] would otherwise vanish). */
+  function asArray(v) {
+    if (Array.isArray(v)) return v.slice();
+    if (v && typeof v === 'object') {
+      var out = [];
+      Object.keys(v).forEach(function (k) { if (/^\d+$/.test(k)) out[+k] = v[k]; });
+      return out;
+    }
+    return [];
+  }
+  function asPair(v) {
+    var a = asArray(v);
+    return [isFinite(a[0]) ? a[0] : 0, isFinite(a[1]) ? a[1] : 0];
+  }
+  function asLog(v) {
+    return asArray(v).map(function (x) { return x ? 1 : 0; });
+  }
+  function asShots(v) {
+    return asArray(v).filter(function (s) {
+      return s && isFinite(s.t) && isFinite(s.x) && isFinite(s.y);
+    }).map(function (s) { return { t: s.t, x: s.x, y: s.y }; });
+  }
+  function normalizeSnapshot(snap) {
+    var logs = asArray(snap.logs);
+    var lt = snap.lastThrow;
+    return {
+      seq: isFinite(snap.seq) ? snap.seq : 0,
+      seed: isFinite(snap.seed) ? snap.seed : 1,
+      discipline: snap.discipline === 1 ? 1 : 0,
+      first: snap.first === 1 ? 1 : 0,
+      r: isFinite(snap.r) ? snap.r : 0,
+      turnPos: snap.turnPos === 1 ? 1 : 0,
+      scores: asPair(snap.scores), hits: asPair(snap.hits),
+      logs: [asLog(logs[0]), asLog(logs[1])],
+      streak: asPair(snap.streak), bestStreak: asPair(snap.bestStreak),
+      over: snap.over === true,
+      winner: isFinite(snap.winner) ? snap.winner : -1,
+      lastThrow: lt && (lt.slot === 0 || lt.slot === 1) && isFinite(lt.r)
+        ? { slot: lt.slot, r: lt.r, shots: asShots(lt.shots) } : null
+    };
+  }
   function hostReceive(msg) {
     if (!room || !room.isHost || !S) return;
     if (msg.k === 'throw') {
       if (S.over || curSlot() !== 1 || msg.r !== S.r) return;      // out of turn / stale
-      var shots = (msg.shots || []).slice(0, 2).filter(function (s) {
+      var shots = asArray(msg.shots).slice(0, 2).filter(function (s) {
         return s && isFinite(s.t) && isFinite(s.x) && isFinite(s.y) && s.t >= 0 && s.t <= 5.2 &&
           s.x >= -80 && s.x <= LW + 80 && s.y >= -80 && s.y <= LH + 80;
       });
@@ -463,12 +521,7 @@
       var run = 0;
       S.logs[1].forEach(function (v) { run = v ? run + 1 : 0; S.bestStreak[1] = Math.max(S.bestStreak[1], run); });
       var guestR = S.r;
-      S.turnPos = 0; S.r++;
-      if (S.r >= S.throws.length) {
-        S.over = true;
-        S.winner = S.hits[0] !== S.hits[1] ? (S.hits[0] > S.hits[1] ? 0 : 1)
-          : S.scores[0] !== S.scores[1] ? (S.scores[0] > S.scores[1] ? 0 : 1) : -1;
-      }
+      hostAdvance();
       broadcast({ slot: 1, r: guestR, shots: shots });
       startReplay(1, guestR, shots);          // watch the rival's throw, then shoot / finish
     } else if (msg.k === 'again') { againPeer = true; checkRematch(); }
@@ -477,8 +530,10 @@
     if (!room || room.isHost || !S) return;
     if (msg.k === 'again') { againPeer = true; checkRematch(); }
   }
-  function applySnapshot(snap) {
-    if (!snap || snap.seq <= appliedSeq) return;
+  function applySnapshot(raw) {
+    if (!raw) return;
+    var snap = normalizeSnapshot(raw);
+    if (snap.seq <= appliedSeq) return;
     if (room && room.isHost) { appliedSeq = snap.seq; return; }
     appliedSeq = snap.seq;
     if (!S || snap.seed !== S.seed || snap.discipline !== discipline) {
