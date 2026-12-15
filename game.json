@@ -1,9 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Clay Shooting",
-  "description": "Shoot flying clay targets over the English countryside in Trap and Skeet: two shots per throw, 25 clays per round. Free in your browser.",
-  "about": "Clay Shooting puts a shotgun in your hands on a sunny shooting ground, with rolling green hills, a line of trees and a wooden fence in front of you. Call pull and an orange clay target flies out across the sky in true 3D, shrinking as it travels away and dropping under gravity. Tap it to fire.\n\nIn Trap, single clays are thrown from a bunker in front of you and fly away at different angles, so you must be quick before they get too small. In Skeet, clays are launched from a high house on the left and a low house on the right, often as pairs that cross each other in mid-air. You have two cartridges for every throw, so a miss with the first barrel can still be saved with the second.\n\nA hit shatters the clay into fragments and a puff of orange dust. Each round has twenty-five clays, and your scorecard fills in as you go. Hit streaks and first-barrel kills earn extra points.",
-  "howToPlay": "When a clay flies out, tap or click on it to shoot. You have two shots per throw. The clay gets smaller as it flies away, so shoot early. Hit as many of the 25 clays in a round as you can.",
+  "description": "Shoot flying clay targets in Trap and Skeet: two shots per throw, 25 clays a round. Duel the computer, a friend, or online on the same clays.",
+  "about": "Clay Shooting puts a shotgun in your hands on a sunny shooting ground, with rolling green hills, a line of trees and a wooden fence in front of you. Call pull and an orange clay target flies out across the sky in true 3D, shrinking as it travels away and dropping under gravity. Tap it to fire.\n\nIn Trap, single clays are thrown from a bunker in front of you and fly away at different angles, so you must be quick before they get too small. In Skeet, clays are launched from a high house on the left and a low house on the right, often as pairs that cross each other in mid-air. You have two cartridges for every throw, so a miss with the first barrel can still be saved with the second.\n\nA hit shatters the clay into fragments and a puff of orange dust. Each round has twenty-five clays, and your scorecard fills in as you go. Hit streaks and first-barrel kills earn extra points.\n\nIn a duel you and your rival take turns on exactly the same clays: every throw is identical for both shooters, so the better shot wins, not the luckier one. Duel the computer at three levels, pass the device to a friend, or play online with a room code. Most clays hit wins; points break a tie.",
+  "howToPlay": "When a clay flies out, tap or click on it to shoot. You have two shots per throw. The clay gets smaller as it flies away, so shoot early. Hit as many of the 25 clays in a round as you can. In a duel, shooters alternate throw by throw on the same clays.",
   "controls": [
     {
       "input": "Tap / click",
@@ -16,6 +16,10 @@
     {
       "input": "Space",
       "action": "Fire at the crosshair"
+    },
+    {
+      "input": "Arrow keys",
+      "action": "Move the crosshair"
     },
     {
       "input": "Esc / P",
@@ -40,6 +44,10 @@
     {
       "question": "How many shots do I get?",
       "answer": "Two shots for every throw, whether it is a single clay or a pair."
+    },
+    {
+      "question": "Can I play Clay Shooting against someone else?",
+      "answer": "Yes. Duel the computer, play 2 players on one device, or go online with a room code. Both shooters face exactly the same clays, taking turns throw by throw."
     }
   ],
   "category": "Sports",
@@ -48,16 +56,17 @@
     "clay pigeon",
     "skeet",
     "trap",
-    "aim"
+    "aim",
+    "multiplayer"
   ],
   "author": "PewPlay",
-  "playMode": "SinglePlayer",
+  "playMode": "Both",
   "orientation": "any",
-  "cover": "cover.jpg",
+  "cover": "cover.png",
   "screenshots": [
-    "screenshots/1.jpg",
-    "screenshots/2.jpg",
-    "screenshots/3.jpg"
+    "screenshots/1.png",
+    "screenshots/2.png",
+    "screenshots/3.png"
   ],
   "added": "2026-12-01",
   "draft": false
