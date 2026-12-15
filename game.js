@@ -1,196 +1,1056 @@
-// ================================================================
-//  CLAY SHOOTING — PewPlay
-//  @bg #6aa0d0
-//  @accent #e8762a
-//  @files art.js
-//  Tiro al piattello in prima persona su un campo di campagna:
-//  i piattelli arancioni volano in 3D (prospettiva vera, gravità),
-//  si tocca il punto in cui sparare. Fossa: piattelli che si
-//  allontanano; Skeet: coppie che si incrociano dalle due casette.
-//  Due colpi per lancio, 25 piattelli a serie.
-// ================================================================
+/* ================================================================
+   CLAY SHOOTING — PewPlay original
+   First-person clay pigeon shooting over the countryside: orange
+   clays fly in true 3D (perspective + gravity), tap to shoot.
+   Trap: singles flying away. Skeet: crossing pairs from the high
+   and low houses. Two shots per throw, 25 clays per round.
+
+   Revision 14/12/2026: common pp-start/pp-panel shell, light/dark
+   theme, and the two-player duel asked for by the owner — both
+   shooters face exactly the same clays (common seed), taking turns
+   throw by throw: vs Computer, 2 players passing the device, and
+   Online with the common lobby (host arbitrates, guest sends the
+   throw as an intent and the host re-simulates it). Turn-based, so
+   no pewplay-net.js / latency rule 4a and no lag-test: inside a
+   throw only your own screen matters. Every relay event carries
+   k: type in the payload. Original physics/scoring numbers kept;
+   old save keys (best0/best1, score0/score1, mode, played, muted)
+   preserved. Graphics and sounds generated from code.
+   ================================================================ */
 (function () {
   'use strict';
-  const { clamp, sfx, store, lerp, rand } = PP;
-  const A = PP.art;
-  const GAME_ID = 'clay-shooting';
-  const ROUNDS = 25, F = 1.0, GRAV = 9.8;
+  var GAME_ID = 'clay-shooting';
+  var ROUNDS = 25, GRAV = 9.8;
+  var LW = 960, LH = 540;                 // logical field, scaled to fit
+  var GEO = { f: Math.max(LW, LH * 1.3) * 0.9, cx: LW / 2, hy: LH * 0.62 };
+  var LEVELS = ['Easy', 'Normal', 'Hard'];
+  var CPU = [                              // aim error sigma (logical px), reaction window
+    { sigma: 52, react: [0.60, 1.00] },
+    { sigma: 38, react: [0.50, 0.85] },
+    { sigma: 27, react: [0.45, 0.75] }
+  ];
 
-  let mode = 0, frozen = false, auto = false;
-  let G = null, geo = {};
-
-  function newGame() { G = { n: 0, hits: 0, streak: 0, best: 0, score: 0, clays: [], frags: [], puffs: [], shots: 2, wait: 1.2, aim: null, kick: 0, flash: 0, msg: '', msgT: 0, over: false, log: [] }; }
-  function prep() { newGame(); }
-  function start() { prep(); store.set('played', store.get('played', 0) + 1); }
-  function say(t, c, d = 0.9) { G.msg = t; G.msgT = d; G.msgCol = c; }
-
-  // coordinate di mondo: x a destra, y in alto, z in profondità (metri). Occhio a (0, 1.6, 0).
-  function launch() {
-    G.shots = 2; G.clays = [];
-    if (mode === 0) {
-      const a = rand(-0.5, 0.5), v = rand(24, 29);
-      G.clays.push({ x: 0, y: 0.6, z: 14, vx: Math.sin(a) * v * 0.55, vy: rand(8, 11), vz: Math.cos(a) * v, alive: true, rot: 0, t: 0 });
-      G.n++;
-    } else {
-      const pair = G.n % 2 === 0 || G.n >= ROUNDS - 1;
-      const L = { x: -11, y: 4.5, z: 24, vx: rand(13, 16), vy: rand(4, 6), vz: rand(-1, 2), alive: true, rot: 0, t: 0 };
-      const R = { x: 11, y: 1.2, z: 24, vx: -rand(13, 16), vy: rand(7, 9), vz: rand(-1, 2), alive: true, rot: 0, t: 0, delay: 0.15 };
-      if (pair && G.n < ROUNDS - 1) { G.clays.push(L, R); G.n += 2; } else { G.clays.push(Math.random() < 0.5 ? L : R); G.n++; }
-    }
-    sfx.noise(0.25, 0.08, 500); sfx.tone(160, 0.08, 'square', 0.04);
+  /* ---------- seeded throws: the same clays for both shooters ---------- */
+  function mulberry(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
   }
-  function proj(x, y, z) { const s = geo.f / Math.max(0.5, z); return { x: geo.cx + x * s, y: geo.hy - (y - 1.6) * s, s }; }
-  function shoot(p) {
-    if (G.shots <= 0 || G.over) return;
-    G.shots--; G.kick = 1; G.flash = 0.08;
-    sfx.noise(0.25, 0.35, 120); sfx.noise(0.6, 0.12, 1400); sfx.tone(60, 0.25, 'sine', 0.2);
-    G.puffs.push({ x: p.x, y: p.y, t: 0, k: 'shot' });
-    let any = false;
-    for (const c of G.clays) {
-      if (!c.alive || c.delay > 0) continue;
-      const q = proj(c.x, c.y, c.z), spread = Math.max(20, 0.75 * geo.f / c.z) + geo.f * 0.01;
-      if (Math.hypot(q.x - p.x, q.y - p.y) < spread) {
-        c.alive = false; any = true; G.hits++; G.streak++; G.best = Math.max(G.best, G.streak);
-        const pts = 10 + Math.min(10, G.streak - 1) * 2 + (G.shots === 1 ? 5 : 0); G.score += pts;
-        for (let k = 0; k < 14; k++) G.frags.push({ x: c.x, y: c.y, z: c.z, vx: c.vx * 0.4 + rand(-6, 6), vy: c.vy * 0.4 + rand(-2, 7), vz: c.vz * 0.4 + rand(-4, 4), t: 1.2, r: rand(0, 6), s: rand(0.02, 0.05) });
-        G.puffs.push({ x: q.x, y: q.y, t: 0, k: 'dust', s: q.s });
-        say(G.streak >= 5 ? `${G.streak} in a row!` : 'Hit!', '#fff3c0');
-        sfx.tone(900, 0.05, 'triangle', 0.05);
-        G.log.push(1);
+  function makeThrows(seed, discipline) {
+    var rnd = mulberry(seed), out = [], clays = 0;
+    function rr(a, b) { return a + rnd() * (b - a); }
+    while (clays < ROUNDS) {
+      var cs = [];
+      if (discipline === 0) {                       // Trap: single away
+        var a = rr(-0.5, 0.5), v = rr(24, 29);
+        cs.push({ x: 0, y: 0.6, z: 14, vx: Math.sin(a) * v * 0.55, vy: rr(8, 11), vz: Math.cos(a) * v, delay: 0 });
+      } else {                                      // Skeet: pairs and singles
+        var L = { x: -11, y: 4.5, z: 24, vx: rr(13, 16), vy: rr(4, 6), vz: rr(-1, 2), delay: 0 };
+        var R = { x: 11, y: 1.2, z: 24, vx: -rr(13, 16), vy: rr(7, 9), vz: rr(-1, 2), delay: 0.15 };
+        var pair = out.length % 2 === 0 && clays + 2 <= ROUNDS;
+        if (pair) cs.push(L, R); else cs.push(rnd() < 0.5 ? L : R);
       }
+      clays += cs.length;
+      out.push({ clays: cs });
     }
-    if (!any) { G.missT = 0.3; }
+    return out;
   }
-  function update(dt) {
-    if (!G) return;
-    G.msgT -= dt; G.kick = Math.max(0, G.kick - dt * 5); G.flash = Math.max(0, G.flash - dt);
-    for (const p of G.puffs) p.t += dt; G.puffs = G.puffs.filter(p => p.t < (p.k === 'dust' ? 1.4 : 0.3));
-    for (const f of G.frags) { f.t -= dt; f.vy -= GRAV * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt; f.r += dt * 10; } G.frags = G.frags.filter(f => f.t > 0 && f.y > -1);
-    if (frozen || G.over) return;
-    dt = Math.min(dt, 1 / 30);
-    if (!G.clays.length || G.clays.every(c => !c.alive && !c.flying)) {
-      G.wait -= dt;
-      if (G.wait <= 0) { if (G.n >= ROUNDS) return finish(); launch(); }
+  function proj(x, y, z) {
+    var s = GEO.f / Math.max(0.5, z);
+    return { x: GEO.cx + x * s, y: GEO.hy - (y - 1.6) * s, s: s };
+  }
+  function spreadAt(z) { return Math.max(20, 0.75 * GEO.f / z) + GEO.f * 0.01; }
+  function stepClay(c, dt) {
+    c.vy -= GRAV * dt * 0.75;
+    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt; c.rot += dt * 14;
+  }
+  /* Re-simulate a throw with recorded shots (host validation online).
+     Returns { hits, points, log } with the original scoring. */
+  function simulateThrow(params, shots, streakIn) {
+    var cs = params.clays.map(function (p) {
+      return { x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz, delay: p.delay, alive: true, rot: 0, counted: false };
+    });
+    var streak = streakIn, hits = 0, points = 0, log = [], si = 0, t = 0, dt = 1 / 120;
+    var sorted = shots.slice().sort(function (a, b) { return a.t - b.t; });
+    while (t < 5.2) {
+      t += dt;
+      cs.forEach(function (c) {
+        if (!c.alive || c.counted || t < c.delay) return;
+        stepClay(c, dt);
+        if (c.y < 0 || t - c.delay > 4.5) { c.alive = false; c.counted = true; streak = 0; log.push(0); }
+      });
+      while (si < sorted.length && sorted[si].t <= t) {
+        var sh = sorted[si++], shotsLeftAfter = 2 - si;
+        cs.forEach(function (c) {
+          if (!c.alive || c.counted || t < c.delay) return;
+          var q = proj(c.x, c.y, c.z);
+          if (Math.hypot(q.x - sh.x, q.y - sh.y) < spreadAt(c.z)) {
+            c.alive = false; c.counted = true; hits++; streak++;
+            points += 10 + Math.min(10, streak - 1) * 2 + (shotsLeftAfter === 1 ? 5 : 0);
+            log.push(1);
+          }
+        });
+      }
+      if (cs.every(function (c) { return c.counted; })) break;
+      if (si >= sorted.length && sorted.length >= 2) break;
+    }
+    cs.forEach(function (c) { if (!c.counted) { log.push(0); streak = 0; } });
+    return { hits: hits, points: points, log: log, streak: streak };
+  }
+
+  /* ---------- DOM ---------- */
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  var startEl = document.getElementById('start');
+  var overlayEl = document.getElementById('overlay');
+  var cornerEl = document.getElementById('corner');
+  var recordEl = document.getElementById('record');
+  var srEl = document.getElementById('sr-status');
+  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function isDark() { return document.documentElement.getAttribute('data-theme') === 'dark'; }
+  function announce(t) { srEl.textContent = t; }
+
+  /* ---------- storage (original keys and JSON formats) ---------- */
+  function store(k, v) {
+    try {
+      if (v === undefined) { var s = localStorage.getItem(GAME_ID + ':' + k); return s === null ? null : JSON.parse(s); }
+      localStorage.setItem(GAME_ID + ':' + k, JSON.stringify(v));
+    } catch (e) { return null; }
+  }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+  /* ---------- sound (generated, no files) ---------- */
+  var audio = null, muted = store('muted') === true;
+  function beep(freq, dur, type, vol, slideTo) {
+    if (muted) return;
+    try {
+      if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+      o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+      g.gain.setValueAtTime(vol || 0.1, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t + dur + 0.02);
+    } catch (e) { /* no audio */ }
+  }
+  function noise(dur, vol, freq) {
+    if (muted) return;
+    try {
+      if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      var n = Math.floor(audio.sampleRate * dur), buf = audio.createBuffer(1, n, audio.sampleRate);
+      var d = buf.getChannelData(0);
+      for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+      var src = audio.createBufferSource(); src.buffer = buf;
+      var f = audio.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq || 800;
+      var g = audio.createGain(); g.gain.value = vol;
+      src.connect(f); f.connect(g); g.connect(audio.destination); src.start();
+    } catch (e) { /* no audio */ }
+  }
+  var sClick = function () { beep(520, 0.06, 'triangle', 0.06); };
+  var sPull = function () { noise(0.25, 0.08, 500); beep(160, 0.08, 'square', 0.04); };
+  var sShot = function () { noise(0.25, 0.35, 120); noise(0.6, 0.12, 1400); beep(60, 0.25, 'sine', 0.2); };
+  var sHit = function () { beep(900, 0.05, 'triangle', 0.05); noise(0.15, 0.1, 2400); };
+  var sWin = function () { [523, 659, 784, 1047].forEach(function (f, i) { setTimeout(function () { beep(f, 0.22, 'triangle', 0.09); }, i * 110); }); };
+  var sLose = function () { beep(330, 0.32, 'triangle', 0.09, 196); };
+
+  /* ---------- state ---------- */
+  var mode = 'solo';                    // solo | cpu | duo | online
+  var discipline = store('mode') === 1 ? 1 : 0;   // 0 Trap, 1 Skeet (old key)
+  var level = clamp(store('level') === null ? 1 : store('level'), 0, 2);
+  var playing = false, paused = false, panelOpen = false, panelKind = '';
+  var S = null, timers = [], counted = false;
+
+  /* online */
+  var room = null, mySlot = 0, stateSeq = 0, appliedSeq = 0;
+  var againMe = false, againPeer = false, replayedKey = '';
+  var lastPeerSeen = 0, lastPeerBeat = 0, beatTimer = 0, waitingShown = false, hiddenSince = 0;
+
+  function after(sec, fn) { timers.push({ t: sec, fn: fn }); }
+  function slotName(slot) {
+    if (mode === 'solo') return 'You';
+    if (mode === 'cpu') return slot === 0 ? 'You' : 'Computer';
+    if (mode === 'duo') return slot === 0 ? 'Player 1' : 'Player 2';
+    return slot === mySlot ? 'You' : 'Rival';
+  }
+  function slotMark(slot) { return slot === 0 ? '●' : '■'; }
+  function curSlot() { return mode === 'solo' ? 0 : S.order[S.turnPos]; }
+  function isCpuTurn() { return mode === 'cpu' && curSlot() === 1; }
+  function isMyTurn() {
+    if (!playing || !S || S.over) return false;
+    if (mode === 'solo' || mode === 'duo') return true;
+    if (mode === 'cpu') return curSlot() === 0;
+    return curSlot() === mySlot;
+  }
+  function gauss() {
+    var u = 0, v = 0;
+    while (!u) u = Math.random();
+    while (!v) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  /* ---------- match flow ---------- */
+  function newMatch(seed, first) {
+    S = {
+      seed: seed, throws: makeThrows(seed, discipline),
+      r: 0, order: [first, 1 - first], turnPos: 0,
+      phase: 'wait', waitT: 1.1, simT: 0, endT: 0,
+      clays: [], shotsLeft: 2, shotsRec: [], frags: [], puffs: [],
+      aim: { x: LW / 2, y: LH * 0.42 }, kick: 0, flash: 0,
+      msg: '', msgT: 0, msgCol: '#fff',
+      scores: [0, 0], hits: [0, 0], logs: [[], []], streak: [0, 0], bestStreak: [0, 0],
+      over: false, winner: -1, cpuAt: 0, replayShots: null, replayIdx: 0, replaySlot: 0, replayR: 0
+    };
+    counted = false; timers = [];
+    announceTurn();
+  }
+  function announceTurn() {
+    if (!S || S.over) return;
+    if (mode === 'solo') announce('Clay ' + Math.min(ROUNDS, S.logs[0].length + 1) + ' of 25. Pull!');
+    else announce(slotName(curSlot()) + ' to shoot, throw ' + (S.r + 1) + ' of ' + S.throws.length + '.');
+  }
+  function say(t, c, d) { S.msg = t; S.msgT = d || 0.9; S.msgCol = c || '#fff3c0'; }
+
+  function launchThrow() {
+    var params = S.throws[S.r];
+    S.clays = params.clays.map(function (p) {
+      return { x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz, delay: p.delay, alive: true, counted: false, rot: 0 };
+    });
+    S.shotsLeft = 2; S.shotsRec = []; S.simT = 0; S.endT = 0;
+    S.phase = 'fly';
+    sPull();
+    if (isCpuTurn()) {
+      var c = CPU[level];
+      S.cpuAt = c.react[0] + Math.random() * (c.react[1] - c.react[0]);
+    }
+  }
+  function startReplay(slot, r, shots) {
+    S.replaySlot = slot; S.replayR = r;
+    S.replayShots = (shots || []).slice().sort(function (a, b) { return a.t - b.t; });
+    S.replayIdx = 0;
+    var params = S.throws[r];
+    S.clays = params.clays.map(function (p) {
+      return { x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz, delay: p.delay, alive: true, counted: false, rot: 0 };
+    });
+    S.shotsLeft = 2; S.simT = 0; S.endT = 0;
+    S.phase = 'replay';
+    say(slotName(slot) + ' shoots…', '#fff', 1.1);
+    sPull();
+  }
+  function shootAt(p, scoring) {
+    if (!S || S.shotsLeft <= 0 || S.over) return false;
+    S.shotsLeft--; S.kick = 1; S.flash = 0.08;
+    S.aim = { x: p.x, y: p.y };
+    if (scoring) S.shotsRec.push({ t: Math.round(S.simT * 1000) / 1000, x: Math.round(p.x), y: Math.round(p.y) });
+    sShot();
+    S.puffs.push({ x: p.x, y: p.y, t: 0, k: 'shot' });
+    var slot = scoring ? curSlot() : S.replaySlot, any = false;
+    S.clays.forEach(function (c) {
+      if (!c.alive || c.counted || S.simT < c.delay) return;
+      var q = proj(c.x, c.y, c.z);
+      if (Math.hypot(q.x - p.x, q.y - p.y) < spreadAt(c.z)) {
+        c.alive = false; c.counted = true; any = true;
+        for (var k = 0; k < 14; k++) {
+          S.frags.push({ x: c.x, y: c.y, z: c.z, vx: c.vx * 0.4 + (Math.random() * 12 - 6), vy: c.vy * 0.4 + (Math.random() * 9 - 2), vz: c.vz * 0.4 + (Math.random() * 8 - 4), t: 1.2, r: Math.random() * 6, s: 0.02 + Math.random() * 0.03 });
+        }
+        S.puffs.push({ x: q.x, y: q.y, t: 0, k: 'dust', s: q.s });
+        if (scoring) {
+          S.hits[slot]++; S.streak[slot]++;
+          S.bestStreak[slot] = Math.max(S.bestStreak[slot], S.streak[slot]);
+          S.scores[slot] += 10 + Math.min(10, S.streak[slot] - 1) * 2 + (S.shotsLeft === 1 ? 5 : 0);
+          S.logs[slot].push(1);
+          say(S.streak[slot] >= 5 ? S.streak[slot] + ' in a row!' : 'Hit!', '#fff3c0');
+          announce('Hit! ' + slotName(slot) + ' ' + S.hits[slot] + ' of ' + S.logs[slot].length + '.');
+        }
+        sHit();
+      }
+    });
+    if (scoring && !any) announce('Miss. ' + S.shotsLeft + (S.shotsLeft === 1 ? ' shot' : ' shots') + ' left.');
+    return any;
+  }
+  function markLost(c, scoring) {
+    c.alive = false; c.counted = true;
+    if (scoring) {
+      var slot = curSlot();
+      S.streak[slot] = 0; S.logs[slot].push(0);
+      say('Lost', '#ffd0c0');
+      announce('Clay lost. ' + slotName(slot) + ' ' + S.hits[slot] + ' of ' + S.logs[slot].length + '.');
+    }
+  }
+  function cpuShoot() {
+    var alive = S.clays.filter(function (c) { return c.alive && !c.counted && S.simT >= c.delay; });
+    if (!alive.length || S.shotsLeft <= 0) return;
+    alive.sort(function (a, b) { return a.z - b.z; });
+    var c = alive[0], q = proj(c.x, c.y, c.z);
+    var sigma = CPU[level].sigma * (discipline === 1 ? 1.15 : 1) * (S.shotsLeft === 1 ? 0.85 : 1);
+    shootAt({ x: q.x + gauss() * sigma, y: q.y + gauss() * sigma }, true);
+    if (S.shotsLeft > 0) S.cpuAt = S.simT + 0.38 + Math.random() * 0.2;
+  }
+  function stepSim(dt) {
+    S.msgT -= dt; S.kick = Math.max(0, S.kick - dt * 5); S.flash = Math.max(0, S.flash - dt);
+    S.puffs.forEach(function (p) { p.t += dt; });
+    S.puffs = S.puffs.filter(function (p) { return p.t < (p.k === 'dust' ? 1.4 : 0.3); });
+    S.frags.forEach(function (f) { f.t -= dt; f.vy -= GRAV * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt; f.r += dt * 10; });
+    S.frags = S.frags.filter(function (f) { return f.t > 0 && f.y > -1; });
+    if (S.phase === 'wait') {
+      S.waitT -= dt;
+      if (S.waitT <= 0) launchThrow();
       return;
     }
-    let active = false;
-    for (const c of G.clays) {
-      if (c.delay > 0) { c.delay -= dt; active = true; continue; }
-      if (!c.alive) continue;
-      c.t += dt; c.vy -= GRAV * dt * 0.75; c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt; c.rot += dt * 14;
-      if (c.y < 0 || c.t > 4.5) { c.alive = false; G.streak = 0; G.log.push(0); say('Lost', '#ffd0c0'); }
-      else active = true;
-      if (auto && c.alive && c.t > 0.5 + Math.random() * 0.4 && G.shots > 0 && Math.random() < dt * 4) { const q = proj(c.x, c.y, c.z); shoot({ x: q.x + rand(-8, 8), y: q.y + rand(-8, 8) }); }
+    if (S.phase !== 'fly' && S.phase !== 'replay') return;
+    var scoring = S.phase === 'fly';
+    var steps = Math.max(1, Math.round(dt / (1 / 120))), h = dt / steps;
+    for (var i = 0; i < steps; i++) {
+      S.simT += h;
+      S.clays.forEach(function (c) {
+        if (!c.alive || c.counted || S.simT < c.delay) return;
+        stepClay(c, h);
+        if (c.y < 0 || S.simT - c.delay > 4.5) markLost(c, scoring);
+      });
     }
-    if (!active) { G.clays = []; G.wait = mode === 0 ? 1.1 : 1.4; }
+    if (S.phase === 'replay') {
+      while (S.replayIdx < S.replayShots.length && S.replayShots[S.replayIdx].t <= S.simT) {
+        var sh = S.replayShots[S.replayIdx++];
+        shootAt({ x: sh.x, y: sh.y }, false);
+      }
+    } else if (isCpuTurn() && S.shotsLeft > 0 && S.simT >= S.cpuAt) {
+      cpuShoot();
+    }
+    var unresolved = S.clays.some(function (c) { return !c.counted; });
+    if (!unresolved || S.shotsLeft <= 0 || S.replayIdx >= (S.replayShots || []).length && S.phase === 'replay' && !unresolved) {
+      if (!S.endT) S.endT = S.phase === 'replay' ? 0.65 : 0.8;
+    }
+    if (S.phase === 'replay' && S.replayIdx >= S.replayShots.length && !S.endT) S.endT = 0.65;
+    if (S.endT) {
+      S.endT -= dt;
+      if (S.endT <= 0) {
+        S.clays.forEach(function (c) { if (!c.counted) markLost(c, scoring); });
+        finishThrow();
+      }
+    }
   }
-  function finish() {
-    G.over = true;
-    const k = `best${mode}`, best = store.get(k, 0), rec = G.hits > best; if (rec) store.set(k, G.hits);
-    const hs = store.get(`score${mode}`, 0); if (G.score > hs) store.set(`score${mode}`, G.score);
-    G.hits >= 20 ? sfx.win() : sfx.lose(); PP.game.overDelay = 400;
-    PP.result({ title: G.hits === 25 ? 'Perfect 25!' : G.hits >= 20 ? 'Great shooting!' : 'Round complete', score: `${G.hits}/25`, label: mode ? 'Skeet' : 'Trap', record: rec && best > 0, best: `${Math.max(best, G.hits)}/25`, stats: [{ label: 'Points', value: G.score }, { label: 'Best streak', value: G.best }] });
+  function finishThrow() {
+    S.clays = [];
+    if (S.phase === 'replay') { afterReplay(); return; }
+    if (mode === 'online') { onlineThrowDone(); return; }
+    advanceTurn();
+  }
+  function advanceTurn() {
+    if (mode === 'solo') {
+      S.r++;
+      if (S.r >= S.throws.length) return finishMatch();
+      S.phase = 'wait'; S.waitT = discipline === 0 ? 1.1 : 1.4;
+      announceTurn();
+      return;
+    }
+    if (S.turnPos === 0) {
+      S.turnPos = 1;
+    } else {
+      S.turnPos = 0; S.r++;
+      if (S.r >= S.throws.length) return finishMatch();
+    }
+    announceTurn();
+    if (mode === 'duo') {
+      S.phase = 'pass';
+      showPanel('Duel', slotName(curSlot()) + ' ' + slotMark(curSlot()) + ' — your throw',
+        'Pass the device. Same clays, throw ' + (S.r + 1) + ' of ' + S.throws.length +
+        '. Score: ' + S.hits[0] + '–' + S.hits[1] + ' clays, ' + S.scores[0] + '–' + S.scores[1] + ' points.',
+        "I'm ready — Pull!", function () { hidePanel(); S.phase = 'wait'; S.waitT = 0.9; },
+        'Main menu', openMenu, 'pass');
+    } else {
+      S.phase = 'wait'; S.waitT = isCpuTurn() ? 0.9 : 1.1;
+    }
+  }
+  function finishMatch() {
+    S.over = true; S.phase = 'over';
+    if (mode === 'solo') {
+      var bk = 'best' + discipline, sk = 'score' + discipline;
+      var best = store(bk) || 0, rec = S.hits[0] > best;
+      if (rec) store(bk, S.hits[0]);
+      if (S.scores[0] > (store(sk) || 0)) store(sk, S.scores[0]);
+      if (S.hits[0] >= 20) sWin(); else sLose();
+      showPanel(discipline ? 'Skeet' : 'Trap',
+        S.hits[0] === 25 ? 'Perfect 25!' : S.hits[0] >= 20 ? 'Great shooting!' : 'Round complete',
+        S.hits[0] + '/25 clays · ' + S.scores[0] + ' points · best streak ' + S.bestStreak[0] +
+        (rec && best > 0 ? ' · new record!' : ' · best ' + Math.max(best, S.hits[0]) + '/25'),
+        'Shoot again', function () { hidePanel(); startLocal('solo'); },
+        'Main menu', openMenu, 'over');
+      announce('Round complete. ' + S.hits[0] + ' of 25 clays.');
+      return;
+    }
+    S.winner = S.hits[0] !== S.hits[1] ? (S.hits[0] > S.hits[1] ? 0 : 1)
+      : S.scores[0] !== S.scores[1] ? (S.scores[0] > S.scores[1] ? 0 : 1) : -1;
+    if (mode === 'cpu' && !counted) {
+      counted = true;
+      var st = store('cpuStats') || { w: 0, l: 0, d: 0 };
+      if (S.winner === 0) st.w++; else if (S.winner === 1) st.l++; else st.d++;
+      store('cpuStats', st);
+    }
+    var youWon = mode === 'duo' ? S.winner === 0 : S.winner === (mode === 'online' ? mySlot : 0);
+    if (S.winner < 0 || youWon) sWin(); else sLose();
+    gameOverPanel();
+  }
+  function gameOverPanel() {
+    var title = S.winner < 0 ? 'Dead heat!' : slotName(S.winner) + ' ' + slotMark(S.winner) + ' wins!';
+    var text = slotName(0) + ' ' + S.hits[0] + '/25 (' + S.scores[0] + ' pts) · ' +
+      slotName(1) + ' ' + S.hits[1] + '/25 (' + S.scores[1] + ' pts). Same clays for both.';
+    if (mode === 'online') {
+      showPanel('Duel over', title, text, 'Rematch', requestRematch, 'Leave match', openMenu, 'over');
+    } else {
+      showPanel('Duel over', title, text, 'Rematch', function () {
+        hidePanel();
+        newMatch((Math.random() * 1e9) | 0, 1 - S.order[0]);
+        if (mode === 'duo') advancePassOnly();
+      }, 'Main menu', openMenu, 'over');
+    }
+    announce(title + ' ' + text);
+  }
+  function advancePassOnly() {
+    // duo rematch: first shooter swapped, ask them to take the device
+    if (mode !== 'duo') return;
+    S.phase = 'pass';
+    showPanel('Duel', slotName(curSlot()) + ' ' + slotMark(curSlot()) + ' — you start',
+      'Pass the device. Same clays for both, throw 1 of ' + S.throws.length + '.',
+      "I'm ready — Pull!", function () { hidePanel(); S.phase = 'wait'; S.waitT = 0.9; },
+      'Main menu', openMenu, 'pass');
   }
 
-  // ── DISEGNO ─────────────────────────────────────
-  function layout() { const W = PP.W, H = PP.H; geo = { W, H, f: Math.max(W, H * 1.3) * 0.9, cx: W / 2, hy: H * 0.62 }; }
-  function landscape(ctx, W, H) {
-    A.drawSprite(ctx, `clayland${mode}`, 0, 0, W, H, (c, w, h) => {
-      const hy = geo.hy;
-      const sky = c.createLinearGradient(0, 0, 0, hy); sky.addColorStop(0, '#4a86c8'); sky.addColorStop(1, '#d8eaf4'); c.fillStyle = sky; c.fillRect(0, 0, w, h);
-      const r = A.rng(7);
-      for (let i = 0; i < 6; i++) { const x = r() * w, y = hy * (0.1 + r() * 0.55), s = 50 + r() * 90; for (let k = 0; k < 4; k++) { const g = c.createRadialGradient(x + k * s * 0.45, y, 0, x + k * s * 0.45, y, s * 0.6); g.addColorStop(0, 'rgba(255,255,255,.9)'); g.addColorStop(0.6, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.beginPath(); c.ellipse(x + k * s * 0.45, y + Math.sin(k * 2) * s * 0.15, s * 0.6, s * 0.38, 0, 0, 7); c.fill(); } }
-      // colline lontane
-      for (const [col, base, amp, fq] of [['#8aaac0', hy - 30, 36, 0.004], ['#6a9a6a', hy - 6, 22, 0.007], ['#5a8a4a', hy + 6, 14, 0.012]]) { c.fillStyle = col; c.beginPath(); c.moveTo(0, h); for (let x = 0; x <= w; x += 6) c.lineTo(x, base - amp * (0.5 + 0.5 * Math.sin(x * fq + base)) - amp * 0.3 * Math.sin(x * fq * 3.1)); c.lineTo(w, h); c.fill(); }
-      // filare di alberi
-      for (let x = -10; x < w + 10; x += 14 + r() * 10) { const th = 18 + r() * 22, y = hy + 4; c.fillStyle = ['#2a5a2a', '#3a6a30', '#24502a'][Math.floor(r() * 3)]; c.beginPath(); c.ellipse(x, y - th * 0.6, 10 + r() * 8, th * 0.6, 0, 0, 7); c.fill(); }
-      // prato del campo con strisce di falciatura
-      const gg = c.createLinearGradient(0, hy, 0, h); gg.addColorStop(0, '#6aa04a'); gg.addColorStop(1, '#3a7030'); c.fillStyle = gg; c.fillRect(0, hy + 6, w, h);
-      c.fillStyle = A.pat(c, 'grass', { color: '#5a9040', scale: 0.7 }); c.globalAlpha = 0.5; c.fillRect(0, hy + 6, w, h); c.globalAlpha = 1;
-      for (let i = -8; i < 8; i++) { c.fillStyle = i % 2 ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.04)'; c.beginPath(); c.moveTo(w / 2 + i * 30, hy + 6); c.lineTo(w / 2 + (i + 1) * 30, hy + 6); c.lineTo(w / 2 + (i + 1) * 400, h); c.lineTo(w / 2 + i * 400, h); c.fill(); }
-      // casette di lancio
-      const house = (x, y, s, tall) => { c.fillStyle = '#e8e0d0'; c.fillRect(x - s, y - s * (tall ? 2.6 : 1.2), s * 2, s * (tall ? 2.6 : 1.2)); c.fillStyle = '#8a3a2a'; c.beginPath(); c.moveTo(x - s * 1.2, y - s * (tall ? 2.6 : 1.2)); c.lineTo(x, y - s * (tall ? 3.3 : 1.8)); c.lineTo(x + s * 1.2, y - s * (tall ? 2.6 : 1.2)); c.fill(); c.fillStyle = '#2a2a2a'; c.fillRect(x - s * 0.35, y - s * (tall ? 1.9 : 0.8), s * 0.7, s * 0.4); };
-      if (mode === 0) { const p = proj(0, 0.3, 14); c.fillStyle = '#7a7a72'; c.fillRect(p.x - 40 * p.s / 60, p.y - 6, 80 * p.s / 60, 10); c.fillStyle = '#5a5a54'; c.fillRect(p.x - 40 * p.s / 60, p.y + 4, 80 * p.s / 60, 4); }
-      else { const a = proj(-11, 0, 24), b = proj(11, 0, 24); house(a.x, a.y, a.s * 1.2, true); house(b.x, b.y, b.s * 1.2, false); }
-      // staccionata in primo piano
-      c.fillStyle = '#8a6a4a'; for (let x = 0; x < w; x += 60) c.fillRect(x, h - 60, 8, 60); c.fillRect(0, h - 52, w, 6); c.fillRect(0, h - 30, w, 6);
-      c.fillStyle = A.pat(c, 'wood', { color: '#8a6a4a', scale: 0.4 }); c.globalAlpha = 0.5; c.fillRect(0, h - 52, w, 6); c.fillRect(0, h - 30, w, 6); c.globalAlpha = 1;
+  /* ---------- online: host arbitrates, turn-based ---------- */
+  function sendToHost(msg) {
+    if (!room.sendDirect(msg, { reliable: true })) room.send(msg.k, msg);
+  }
+  function snapshot(lastThrow) {
+    return {
+      seq: ++stateSeq, seed: S.seed, discipline: discipline, first: S.order[0],
+      r: S.r, turnPos: S.turnPos, scores: S.scores, hits: S.hits, logs: S.logs,
+      streak: S.streak, bestStreak: S.bestStreak,
+      over: S.over, winner: S.winner, lastThrow: lastThrow || null
+    };
+  }
+  function broadcast(lastThrow) { if (room) room.replaceState(snapshot(lastThrow)); }
+  function onlineThrowDone() {
+    var shots = S.shotsRec.slice(), r = S.r;
+    if (room.isHost) {
+      // host shot: hand the same throw to the guest
+      S.turnPos = 1; S.phase = 'waitpeer';
+      broadcast({ slot: 0, r: r, shots: shots });
+      announce('Your throw is done. Rival shoots the same clays.');
+    } else {
+      S.phase = 'waitpeer';
+      sendToHost({ k: 'throw', r: r, shots: shots });
+      announce('Throw sent. Waiting for your rival.');
+    }
+  }
+  function hostReceive(msg) {
+    if (!room || !room.isHost || !S) return;
+    if (msg.k === 'throw') {
+      if (S.over || curSlot() !== 1 || msg.r !== S.r) return;      // out of turn / stale
+      var shots = (msg.shots || []).slice(0, 2).filter(function (s) {
+        return s && isFinite(s.t) && isFinite(s.x) && isFinite(s.y) && s.t >= 0 && s.t <= 5.2 &&
+          s.x >= -80 && s.x <= LW + 80 && s.y >= -80 && s.y <= LH + 80;
+      });
+      var res = simulateThrow(S.throws[S.r], shots, S.streak[1]);
+      // replace the guest's locally-counted throw with the re-simulated one:
+      // the host never counted it, so just add the validated result
+      S.hits[1] += res.hits; S.scores[1] += res.points;
+      S.logs[1] = S.logs[1].concat(res.log);
+      S.streak[1] = res.streak;
+      var run = 0;
+      S.logs[1].forEach(function (v) { run = v ? run + 1 : 0; S.bestStreak[1] = Math.max(S.bestStreak[1], run); });
+      var guestR = S.r;
+      S.turnPos = 0; S.r++;
+      if (S.r >= S.throws.length) {
+        S.over = true;
+        S.winner = S.hits[0] !== S.hits[1] ? (S.hits[0] > S.hits[1] ? 0 : 1)
+          : S.scores[0] !== S.scores[1] ? (S.scores[0] > S.scores[1] ? 0 : 1) : -1;
+      }
+      broadcast({ slot: 1, r: guestR, shots: shots });
+      startReplay(1, guestR, shots);          // watch the rival's throw, then shoot / finish
+    } else if (msg.k === 'again') { againPeer = true; checkRematch(); }
+  }
+  function guestReceive(msg) {
+    if (!room || room.isHost || !S) return;
+    if (msg.k === 'again') { againPeer = true; checkRematch(); }
+  }
+  function applySnapshot(snap) {
+    if (!snap || snap.seq <= appliedSeq) return;
+    if (room && room.isHost) { appliedSeq = snap.seq; return; }
+    appliedSeq = snap.seq;
+    if (!S || snap.seed !== S.seed || snap.discipline !== discipline) {
+      discipline = snap.discipline;
+      newMatch(snap.seed, snap.first);
+      replayedKey = '';
+    }
+    S.r = snap.r; S.turnPos = snap.turnPos; S.order = [snap.first, 1 - snap.first];
+    S.scores = snap.scores.slice(); S.hits = snap.hits.slice();
+    S.logs = [snap.logs[0].slice(), snap.logs[1].slice()];
+    S.streak = snap.streak.slice(); S.bestStreak = snap.bestStreak.slice();
+    S.over = snap.over; S.winner = snap.winner;
+    var lt = snap.lastThrow;
+    if (lt && lt.slot === 0 && replayedKey !== lt.r + ':0') {
+      replayedKey = lt.r + ':0';
+      startReplay(0, lt.r, lt.shots);         // watch the host, then shoot the same clays
+      return;
+    }
+    if (S.over) { S.phase = 'over'; gameOverPanel(); return; }
+    if (curSlot() === mySlot) {
+      if (panelKind === 'again-wait') hidePanel();
+      againMe = false; againPeer = false;
+      S.phase = 'wait'; S.waitT = 1.0;
+      announceTurn();
+    } else {
+      S.phase = 'waitpeer';
+      announce('Rival is shooting.');
+    }
+  }
+  function afterReplay() {
+    S.clays = [];
+    if (S.over) { S.phase = 'over'; gameOverPanel(); return; }
+    if (mode === 'online' && curSlot() === mySlot) {
+      S.phase = 'wait'; S.waitT = 1.0;
+      announceTurn();
+    } else if (mode === 'online') {
+      S.phase = 'waitpeer';
+    }
+  }
+  function requestRematch() {
+    againMe = true;
+    if (room) { if (!room.sendDirect({ k: 'again' }, { reliable: true })) room.send('again', { k: 'again' }); }
+    showPanel('Duel over', 'Waiting for your rival', 'Waiting for your rival to accept the rematch…',
+      'Waiting…', function () {}, 'Leave match', openMenu, 'again-wait');
+    checkRematch();
+  }
+  function checkRematch() {
+    if (!room || !room.isHost || !againMe || !againPeer) return;
+    againMe = false; againPeer = false;
+    hidePanel();
+    var first = 1 - S.order[0];               // first shooter swaps
+    newMatch((Math.random() * 1e9) | 0, first);
+    replayedKey = '';
+    broadcast(null);
+    if (curSlot() === mySlot) { S.phase = 'wait'; S.waitT = 1.0; announceTurn(); }
+    else S.phase = 'waitpeer';
+  }
+  function startOnline(r) {
+    room = r; mode = 'online'; mySlot = r.isHost ? 0 : 1;
+    playing = true; paused = false; againMe = false; againPeer = false;
+    stateSeq = 0; appliedSeq = 0; waitingShown = false; replayedKey = '';
+    lastPeerSeen = performance.now(); lastPeerBeat = 0; beatTimer = 0;
+    store('played', (store('played') || 0) + 1);
+    startEl.classList.add('hidden');
+    cornerEl.classList.remove('hidden');
+    hidePanel();
+    newMatch(r.isHost ? (Math.random() * 1e9) | 0 : 1, 0);   // host shoots first
+    if (r.isHost) { S.phase = 'wait'; S.waitT = 1.1; broadcast(null); }
+    else S.phase = 'waitpeer';
+    r.on('state', function (s) { lastPeerSeen = performance.now(); if (s) applySnapshot(s); });
+    r.on('event', function (e) {
+      if (e.mine) return;
+      lastPeerSeen = performance.now();
+      var msg = e.d || {}; msg.k = msg.k || e.type;
+      if (r.isHost) hostReceive(msg); else guestReceive(msg);
+    });
+    r.on('direct-message', function (msg) {
+      lastPeerSeen = performance.now();
+      if (r.isHost) hostReceive(msg); else guestReceive(msg);
+    });
+    r.on('players-data', function (all) {
+      Object.keys(all || {}).forEach(function (uid) {
+        if (uid !== r.uid && all[uid] && all[uid].t && all[uid].t !== lastPeerBeat) {
+          lastPeerBeat = all[uid].t; lastPeerSeen = performance.now();
+        }
+      });
+    });
+    r.on('player-left', function () { leftAlone('Your rival left the game.'); });
+    r.on('closed', function (ev) { if (ev && ev.reason !== 'left') leftAlone('The game was closed.'); });
+  }
+  function leftAlone(text) {
+    if (!playing || mode !== 'online') return;
+    showPanel('Online', text, text, 'Main menu', openMenu, 'Main menu', openMenu, 'left');
+  }
+  function leaveOnline() {
+    if (room) { var r = room; room = null; try { r.leave(); } catch (e) {} }
+  }
+
+  /* ---------- drawing (logical 960x540, scaled to fit) ---------- */
+  var view = { s: 1, ox: 0, oy: 0, w: 0, h: 0 };
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    view.s = Math.min(w / LW, h / LH);
+    view.ox = (w - LW * view.s) / 2; view.oy = (h - LH * view.s) / 2;
+    view.w = w; view.h = h; view.dpr = dpr;
+  }
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function () { setTimeout(resize, 120); });
+
+  function rr(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function text(t, x, y, size, col, align, weight) {
+    ctx.font = (weight || 800) + ' ' + size + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.textAlign = align || 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = col; ctx.fillText(t, x, y);
+  }
+  var landCache = null, landKey = '';
+  function landscape() {
+    var dark = isDark(), key = discipline + (dark ? 'd' : 'l');
+    if (landCache && landKey === key) { ctx.drawImage(landCache, 0, 0, LW, LH); return; }
+    landCache = document.createElement('canvas');
+    landCache.width = LW; landCache.height = LH;
+    var c = landCache.getContext('2d'), hy = GEO.hy;
+    var sky = c.createLinearGradient(0, 0, 0, hy);
+    if (dark) { sky.addColorStop(0, '#1c2c50'); sky.addColorStop(1, '#5a6a94'); }
+    else { sky.addColorStop(0, '#4a86c8'); sky.addColorStop(1, '#d8eaf4'); }
+    c.fillStyle = sky; c.fillRect(0, 0, LW, LH);
+    var rnd = mulberry(7);
+    for (var i = 0; i < 6; i++) {
+      var x = rnd() * LW, y = hy * (0.1 + rnd() * 0.55), s = 50 + rnd() * 90;
+      for (var k = 0; k < 4; k++) {
+        var g = c.createRadialGradient(x + k * s * 0.45, y, 0, x + k * s * 0.45, y, s * 0.6);
+        var a = dark ? 0.35 : 0.9;
+        g.addColorStop(0, 'rgba(255,255,255,' + a + ')');
+        g.addColorStop(0.6, 'rgba(255,255,255,' + a * 0.6 + ')');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        c.fillStyle = g; c.beginPath();
+        c.ellipse(x + k * s * 0.45, y + Math.sin(k * 2) * s * 0.15, s * 0.6, s * 0.38, 0, 0, 7); c.fill();
+      }
+    }
+    var hills = dark
+      ? [['#3a4a66', hy - 30, 36, 0.004], ['#2c4a34', hy - 6, 22, 0.007], ['#24402a', hy + 6, 14, 0.012]]
+      : [['#8aaac0', hy - 30, 36, 0.004], ['#6a9a6a', hy - 6, 22, 0.007], ['#5a8a4a', hy + 6, 14, 0.012]];
+    hills.forEach(function (hh) {
+      c.fillStyle = hh[0]; c.beginPath(); c.moveTo(0, LH);
+      for (var x2 = 0; x2 <= LW; x2 += 6) {
+        c.lineTo(x2, hh[1] - hh[2] * (0.5 + 0.5 * Math.sin(x2 * hh[3] + hh[1])) - hh[2] * 0.3 * Math.sin(x2 * hh[3] * 3.1));
+      }
+      c.lineTo(LW, LH); c.fill();
+    });
+    for (var tx = -10; tx < LW + 10; tx += 14 + rnd() * 10) {
+      var th = 18 + rnd() * 22;
+      c.fillStyle = dark ? '#16301c' : ['#2a5a2a', '#3a6a30', '#24502a'][Math.floor(rnd() * 3)];
+      c.beginPath(); c.ellipse(tx, hy + 4 - th * 0.6, 10 + rnd() * 8, th * 0.6, 0, 0, 7); c.fill();
+    }
+    var gg = c.createLinearGradient(0, hy, 0, LH);
+    if (dark) { gg.addColorStop(0, '#2c5230'); gg.addColorStop(1, '#18301c'); }
+    else { gg.addColorStop(0, '#6aa04a'); gg.addColorStop(1, '#3a7030'); }
+    c.fillStyle = gg; c.fillRect(0, hy + 6, LW, LH);
+    for (var si = -8; si < 8; si++) {
+      c.fillStyle = si % 2 ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.04)';
+      c.beginPath();
+      c.moveTo(LW / 2 + si * 30, hy + 6); c.lineTo(LW / 2 + (si + 1) * 30, hy + 6);
+      c.lineTo(LW / 2 + (si + 1) * 400, LH); c.lineTo(LW / 2 + si * 400, LH); c.fill();
+    }
+    function house(x, y, s, tall) {
+      c.fillStyle = dark ? '#8a8272' : '#e8e0d0';
+      c.fillRect(x - s, y - s * (tall ? 2.6 : 1.2), s * 2, s * (tall ? 2.6 : 1.2));
+      c.fillStyle = '#8a3a2a'; c.beginPath();
+      c.moveTo(x - s * 1.2, y - s * (tall ? 2.6 : 1.2));
+      c.lineTo(x, y - s * (tall ? 3.3 : 1.8));
+      c.lineTo(x + s * 1.2, y - s * (tall ? 2.6 : 1.2)); c.fill();
+      c.fillStyle = '#2a2a2a';
+      c.fillRect(x - s * 0.35, y - s * (tall ? 1.9 : 0.8), s * 0.7, s * 0.4);
+    }
+    if (discipline === 0) {
+      var p = proj(0, 0.3, 14);
+      c.fillStyle = '#7a7a72'; c.fillRect(p.x - 40 * p.s / 60, p.y - 6, 80 * p.s / 60, 10);
+      c.fillStyle = '#5a5a54'; c.fillRect(p.x - 40 * p.s / 60, p.y + 4, 80 * p.s / 60, 4);
+    } else {
+      var pa = proj(-11, 0, 24), pb = proj(11, 0, 24);
+      house(pa.x, pa.y, pa.s * 1.2, true);
+      house(pb.x, pb.y, pb.s * 1.2, false);
+    }
+    c.fillStyle = dark ? '#4a3826' : '#8a6a4a';
+    for (var fx = 0; fx < LW; fx += 60) c.fillRect(fx, LH - 60, 8, 60);
+    c.fillRect(0, LH - 52, LW, 6); c.fillRect(0, LH - 30, LW, 6);
+    landKey = key;
+    ctx.drawImage(landCache, 0, 0, LW, LH);
+  }
+  function drawClay(c) {
+    var q = proj(c.x, c.y, c.z), r = Math.max(4, 0.2 * q.s);
+    ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(Math.sin(c.rot) * 0.3);
+    ctx.fillStyle = 'rgba(0,0,0,.25)';
+    ctx.beginPath(); ctx.ellipse(1, 2, r, r * 0.42, 0, 0, 7); ctx.fill();
+    var g = ctx.createLinearGradient(0, -r * 0.4, 0, r * 0.4);
+    g.addColorStop(0, '#ffa040'); g.addColorStop(1, '#c84a10');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.42, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#1a1a1a';
+    ctx.beginPath(); ctx.ellipse(0, r * 0.12, r * 0.92, r * 0.3, 0, 0, Math.PI); ctx.fill();
+    ctx.fillStyle = 'rgba(255,230,180,.6)';
+    ctx.beginPath(); ctx.ellipse(-r * 0.2, -r * 0.12, r * 0.4, r * 0.1, 0, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  function drawGun() {
+    var k = S ? S.kick : 0;
+    var bx = LW * 0.64 + k * 10, by = LH + 26 + k * 30;
+    var aim = S ? S.aim : { x: LW / 2, y: LH * 0.45 };
+    var ang = Math.atan2(aim.y - by, aim.x - bx);
+    ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
+    var L = 260;
+    ctx.fillStyle = '#6a3a1a';                                   // calcio
+    ctx.beginPath();
+    ctx.moveTo(-120, -30); ctx.lineTo(80, -30); ctx.lineTo(110, 0);
+    ctx.lineTo(80, 38); ctx.lineTo(-120, 38); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,220,170,.25)'; ctx.fillRect(-120, -30, 200, 8);
+    var g = ctx.createLinearGradient(0, -17, 0, 17);             // canne
+    g.addColorStop(0, '#c8ccd4'); g.addColorStop(0.5, '#7a7e88'); g.addColorStop(1, '#2a2a30');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, -17, L, 15); ctx.fillRect(0, 2, L, 15);
+    ctx.fillStyle = '#1a1a1e'; ctx.fillRect(L - 6, -17, 6, 34);
+    if (S && S.flash > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      var fg = ctx.createRadialGradient(L + 24, 0, 0, L + 24, 0, 80);
+      fg.addColorStop(0, 'rgba(255,208,112,.9)'); fg.addColorStop(1, 'rgba(255,208,112,0)');
+      ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(L + 24, 0, 80, 0, 7); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.restore();
+  }
+  function drawHud() {
+    if (!S) return;
+    var rows = mode === 'solo' ? [0] : [0, 1];
+    var w = 452, h = rows.length === 1 ? 56 : 86;
+    ctx.fillStyle = 'rgba(20,34,20,.88)';
+    rr(12, 10, w, h, 12); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1.5; ctx.stroke();
+    rows.forEach(function (slot, i) {
+      var y = 30 + i * 30;
+      var active = !S.over && curSlot() === slot && S.phase !== 'waitpeer';
+      text(slotMark(slot) + ' ' + slotName(slot), 24, y, 15, slot === 0 ? '#ffb59d' : '#9fe8e0', 'left', 900);
+      text(S.hits[slot] + '/' + S.logs[slot].length, 150, y, 15, '#fff', 'left', 900);
+      text(S.scores[slot] + ' pts', 196, y, 12, 'rgba(255,255,255,.75)', 'left', 750);
+      for (var d = 0; d < ROUNDS; d++) {
+        var v = S.logs[slot][d], x = 258 + d * 7.4;
+        ctx.fillStyle = v === undefined ? 'rgba(255,255,255,.18)' : v ? '#f2902a' : '#5a5a5a';
+        ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
+        if (v === 0) {
+          ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x - 2.4, y - 2.4); ctx.lineTo(x + 2.4, y + 2.4);
+          ctx.moveTo(x + 2.4, y - 2.4); ctx.lineTo(x - 2.4, y + 2.4); ctx.stroke();
+        }
+      }
+      if (active) {
+        ctx.fillStyle = '#ffd27a';
+        ctx.beginPath();
+        ctx.moveTo(14, y - 6); ctx.lineTo(20, y); ctx.lineTo(14, y + 6); ctx.fill();
+      }
+    });
+    for (var i2 = 0; i2 < 2; i2++) {
+      var cx = LW - 34 - i2 * 22, cy = LH - 40;
+      ctx.globalAlpha = i2 < S.shotsLeft ? 1 : 0.25;
+      ctx.fillStyle = '#c8302a'; rr(cx - 6, cy - 16, 12, 24, 3); ctx.fill();
+      ctx.fillStyle = '#d8a83a'; ctx.fillRect(cx - 6, cy + 4, 12, 8);
+      ctx.globalAlpha = 1;
+    }
+    if (S.msgT > 0) {
+      ctx.globalAlpha = clamp(S.msgT * 2, 0, 1);
+      text(S.msg, LW / 2, LH * 0.2, 26, S.msgCol, 'center', 900);
+      ctx.globalAlpha = 1;
+    }
+    if (S.phase === 'wait' && !S.over) {
+      var who = mode === 'solo' ? 'Pull!' : slotName(curSlot()) + ' — Pull!';
+      text(who, LW / 2, LH * 0.3, 22, 'rgba(255,255,255,.92)', 'center', 900);
+      if (mode === 'solo' && S.r === 0) {
+        text('Tap a clay to shoot it · two shots per throw', LW / 2, LH * 0.3 + 30, 15, '#fff', 'center', 800);
+      }
+    }
+    if (S.phase === 'waitpeer') {
+      text('Waiting for your rival…', LW / 2, LH * 0.3, 20, 'rgba(255,255,255,.9)', 'center', 900);
+    }
+    if (S.phase === 'replay') {
+      text('Replay — tap to skip', LW / 2, LH - 24, 13, 'rgba(255,255,255,.85)', 'center', 800);
+    }
+  }
+  function draw() {
+    ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+    ctx.fillStyle = isDark() ? '#1c2c50' : '#6aa0d0';
+    ctx.fillRect(0, 0, view.w, view.h);
+    ctx.fillStyle = isDark() ? '#18301c' : '#3a7030';
+    ctx.fillRect(0, view.oy + LH * view.s, view.w, view.h);
+    ctx.translate(view.ox, view.oy);
+    ctx.scale(view.s, view.s);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, LW, LH); ctx.clip();
+    if (S && S.kick > 0 && !reduced) ctx.translate((Math.random() * 2 - 1) * S.kick * 6, S.kick * 8);
+    landscape();
+    if (S) {
+      var items = [];
+      S.clays.forEach(function (c) {
+        if (c.alive && S.simT >= c.delay) items.push({ z: c.z, f: function () { drawClay(c); } });
+      });
+      S.frags.forEach(function (f) {
+        items.push({ z: f.z, f: function () {
+          var q = proj(f.x, f.y, f.z), r = Math.max(1.5, f.s * q.s);
+          ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(f.r);
+          ctx.fillStyle = '#e8702a'; ctx.globalAlpha = clamp(f.t, 0, 1);
+          ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(0, -r * 0.6); ctx.lineTo(r, r * 0.3); ctx.fill();
+          ctx.restore();
+        } });
+      });
+      items.sort(function (a, b) { return b.z - a.z; }).forEach(function (i) { i.f(); });
+      S.puffs.forEach(function (p) {
+        if (p.k !== 'dust') return;
+        var r = (8 + p.t * 40) * Math.max(0.5, p.s / 40);
+        ctx.fillStyle = 'rgba(240,140,60,' + (0.5 * (1 - p.t / 1.4)) + ')';
+        ctx.beginPath(); ctx.arc(p.x, p.y - p.t * 10, r, 0, 7); ctx.fill();
+      });
+    }
+    ctx.restore();
+    drawGun();
+    if (S && playing && !S.over && S.phase !== 'replay' && isMyTurn()) {
+      var a = S.aim, r2 = 18;
+      ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, r2, 0, 7);
+      ctx.moveTo(a.x - r2 - 6, a.y); ctx.lineTo(a.x - 6, a.y);
+      ctx.moveTo(a.x + 6, a.y); ctx.lineTo(a.x + r2 + 6, a.y);
+      ctx.moveTo(a.x, a.y - r2 - 6); ctx.lineTo(a.x, a.y - 6);
+      ctx.moveTo(a.x, a.y + 6); ctx.lineTo(a.x, a.y + r2 + 6);
+      ctx.stroke();
+    }
+    drawHud();
+  }
+
+  /* ---------- screens ---------- */
+  var primaryFn = null, secondaryFn = null;
+  function showPanel(eyebrow, title, txt, primary, pf, secondary, sf, kind) {
+    document.getElementById('ov-title').textContent = eyebrow;
+    document.getElementById('ov-name').textContent = title;
+    document.getElementById('ov-text').textContent = txt;
+    var p = document.getElementById('ov-primary'), s = document.getElementById('ov-secondary');
+    p.textContent = primary; s.textContent = secondary;
+    primaryFn = pf; secondaryFn = sf; panelKind = kind || '';
+    overlayEl.classList.remove('hidden'); panelOpen = true;
+    p.focus();
+  }
+  function hidePanel() { overlayEl.classList.add('hidden'); panelOpen = false; panelKind = ''; paused = false; }
+  document.getElementById('ov-primary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (primaryFn) primaryFn(); });
+  document.getElementById('ov-secondary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (secondaryFn) secondaryFn(); });
+
+  function startLocal(m) {
+    leaveOnline();
+    mode = m; playing = true; paused = false;
+    store('mode', discipline);
+    store('played', (store('played') || 0) + 1);
+    startEl.classList.add('hidden');
+    cornerEl.classList.remove('hidden');
+    hidePanel();
+    newMatch((Math.random() * 1e9) | 0, 0);
+  }
+  function openMenu() {
+    leaveOnline();
+    playing = false; paused = false; timers = [];
+    hidePanel();
+    cornerEl.classList.add('hidden');
+    startEl.classList.remove('hidden');
+    updateRecord();
+  }
+  function updateRecord() {
+    var best = store('best' + discipline) || 0;
+    var st = store('cpuStats') || { w: 0, l: 0, d: 0 };
+    var parts = [];
+    if (best) parts.push((discipline ? 'Skeet' : 'Trap') + ' solo best ' + best + '/25');
+    if (st.w + st.l + st.d) parts.push('vs Computer (' + LEVELS[level] + '): ' + st.w + ' wins · ' + st.l + ' losses' + (st.d ? ' · ' + st.d + ' draws' : ''));
+    recordEl.textContent = parts.join('  ·  ');
+  }
+  function pauseGame() {
+    if (!playing || panelOpen || (S && S.over)) return;
+    if (mode === 'online') {
+      showPanel('Paused', 'Clay Shooting', 'Online duels keep going — clays will not wait for you.',
+        'Resume', hidePanel, 'Leave game', openMenu, 'pause');
+    } else {
+      paused = true;
+      showPanel('Paused', 'Clay Shooting',
+        (discipline ? 'Skeet' : 'Trap') + ' · ' + slotName(0) + ' ' + S.hits[0] + '/' + S.logs[0].length +
+        (mode === 'solo' ? '' : ' · ' + slotName(1) + ' ' + S.hits[1] + '/' + S.logs[1].length),
+        'Resume', hidePanel, 'Main menu', openMenu, 'pause');
+    }
+  }
+
+  /* ---------- input ---------- */
+  function toLogical(e) {
+    var rect = canvas.getBoundingClientRect();
+    return {
+      x: clamp((e.clientX - rect.left - view.ox) / view.s, 0, LW),
+      y: clamp((e.clientY - rect.top - view.oy) / view.s, 0, LH)
+    };
+  }
+  canvas.addEventListener('pointermove', function (e) {
+    if (!S || panelOpen) return;
+    if (e.pointerType === 'mouse') S.aim = toLogical(e);
+  });
+  canvas.addEventListener('pointerdown', function (e) {
+    if (!playing || !S || panelOpen || paused) return;
+    e.preventDefault();
+    var p = toLogical(e);
+    S.aim = p;
+    if (S.phase === 'replay') {          // tap skips the rival replay
+      S.replayIdx = S.replayShots.length;
+      S.clays.forEach(function (c) { c.counted = true; c.alive = false; });
+      finishThrow();
+      return;
+    }
+    if (S.phase !== 'fly' || !isMyTurn()) return;
+    shootAt(p, true);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+      if (panelOpen && panelKind === 'pause') { hidePanel(); e.preventDefault(); return; }
+      if (playing && !panelOpen) { pauseGame(); e.preventDefault(); }
+      return;
+    }
+    if (!playing || !S || panelOpen || paused) return;
+    var step = e.shiftKey ? 6 : 18, moved = true;
+    if (e.key === 'ArrowLeft') S.aim.x = clamp(S.aim.x - step, 0, LW);
+    else if (e.key === 'ArrowRight') S.aim.x = clamp(S.aim.x + step, 0, LW);
+    else if (e.key === 'ArrowUp') S.aim.y = clamp(S.aim.y - step, 0, LH);
+    else if (e.key === 'ArrowDown') S.aim.y = clamp(S.aim.y + step, 0, LH);
+    else moved = false;
+    if (moved) { e.preventDefault(); return; }
+    if (e.key === ' ' && S.phase === 'fly' && isMyTurn()) {
+      e.preventDefault();
+      shootAt({ x: S.aim.x, y: S.aim.y }, true);
+    }
+  });
+
+  function segGroup(selector, attr, current, apply) {
+    document.querySelectorAll(selector).forEach(function (b) {
+      var val = +b.dataset[attr];
+      b.setAttribute('aria-pressed', String(val === current));
+      b.classList.toggle('on', val === current);
+      b.addEventListener('click', function () {
+        apply(val); sClick();
+        document.querySelectorAll(selector).forEach(function (x) {
+          var xv = +x.dataset[attr];
+          x.classList.toggle('on', xv === val);
+          x.setAttribute('aria-pressed', String(xv === val));
+        });
+        b.blur();
+      });
     });
   }
-  function clay(ctx, c) {
-    const q = proj(c.x, c.y, c.z), r = Math.max(4, 0.2 * q.s);
-    ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(Math.sin(c.rot) * 0.3);
-    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(1, 2, r, r * 0.42, 0, 0, 7); ctx.fill();
-    const g = ctx.createLinearGradient(0, -r * 0.4, 0, r * 0.4); g.addColorStop(0, '#ffa040'); g.addColorStop(1, '#c84a10'); ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.42, 0, 0, 7); ctx.fill();
-    ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.ellipse(0, r * 0.12, r * 0.92, r * 0.3, 0, 0, Math.PI); ctx.fill();
-    ctx.fillStyle = 'rgba(255,230,180,.6)'; ctx.beginPath(); ctx.ellipse(-r * 0.2, -r * 0.12, r * 0.4, r * 0.1, 0, 0, 7); ctx.fill();
-    ctx.restore();
-  }
-  function gun(ctx, W, H, aim) {
-    // canne del fucile sovrapposto in basso a destra, puntate verso il mirino
-    const k = G.kick, bx = W * 0.62 + k * 10, by = H + 30 + k * 30, ax = aim ? aim.x : W / 2, ay = aim ? aim.y : H * 0.45, ang = Math.atan2(ay - by, ax - bx);
-    ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
-    const L = Math.min(W, H) * 0.55;
-        const g = ctx.createLinearGradient(0, -14, 0, 14); g.addColorStop(0, '#5a5a64'); g.addColorStop(0.4, '#b8bcc4'); g.addColorStop(1, '#2a2a30'); ctx.fillStyle = g;
-    ctx.fillRect(0, -12, L, 11); ctx.fillRect(0, 1, L, 11);
-    ctx.fillStyle = '#1a1a1e'; ctx.fillRect(L - 4, -12, 4, 24);
-    ctx.fillStyle = A.pat(ctx, 'wood', { color: '#6a3a1a', scale: 0.4 }); ctx.beginPath(); ctx.roundRect(-L * 0.6, -16, L * 0.72, 34, 8); ctx.fill();
-    ctx.fillStyle = 'rgba(255,220,170,.2)'; ctx.fillRect(-L * 0.6, -16, L * 0.72, 6);
-    if (G.flash > 0) { ctx.globalCompositeOperation = 'lighter'; A.glow(ctx, L + 20, 0, 70, '#ffd070', 1); ctx.globalCompositeOperation = 'source-over'; }
-    ctx.restore();
-  }
-  function draw(ctx, W, H) {
-    if (!G) prep();
-    layout();
-    ctx.save(); if (G.kick > 0) ctx.translate(rand(-1, 1) * G.kick * 6, G.kick * 8);
-    landscape(ctx, W, H);
-    const items = [...G.clays.filter(c => c.alive && !(c.delay > 0)).map(c => ({ z: c.z, f: () => clay(ctx, c) })), ...G.frags.map(f => ({ z: f.z, f: () => { const q = proj(f.x, f.y, f.z), r = Math.max(1.5, f.s * q.s); ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(f.r); ctx.fillStyle = Math.random() < 0.3 ? '#1a1a1a' : '#e8702a'; ctx.globalAlpha = clamp(f.t, 0, 1); ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(0, -r * 0.6); ctx.lineTo(r, r * 0.3); ctx.fill(); ctx.restore(); } }))];
-    items.sort((a, b) => b.z - a.z).forEach(i => i.f());
-    for (const p of G.puffs) { if (p.k === 'dust') { const r = (8 + p.t * 40) * Math.max(0.5, p.s / 40); ctx.fillStyle = `rgba(240,140,60,${0.5 * (1 - p.t / 1.4)})`; ctx.beginPath(); ctx.arc(p.x, p.y - p.t * 10, r, 0, 7); ctx.fill(); } }
-    ctx.restore();
-    gun(ctx, W, H, G.aim);
-    if (G.aim && !auto) { const a = G.aim, r = 18; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(a.x, a.y, r, 0, 7); ctx.moveTo(a.x - r - 6, a.y); ctx.lineTo(a.x - 6, a.y); ctx.moveTo(a.x + 6, a.y); ctx.lineTo(a.x + r + 6, a.y); ctx.moveTo(a.x, a.y - r - 6); ctx.lineTo(a.x, a.y - 6); ctx.moveTo(a.x, a.y + 6); ctx.lineTo(a.x, a.y + r + 6); ctx.stroke(); }
-    // HUD: cartellino dei risultati
-    A.panel(ctx, 12, 10, Math.min(W - 24 - 110, 25 * 14 + 30), 58, 12, '#1a2a1a', { depth: 3 });
-    PP.text(`${G.hits}/${Math.min(G.n, ROUNDS)}`, 26, 30, 18, '#fff', 'left', 900); PP.text(`${G.score} pts`, 26, 52, 11, 'rgba(255,255,255,.7)', 'left', 750);
-    const cols = Math.min(25, Math.floor((Math.min(W - 24 - 110, 25 * 14 + 30) - 100) / 11));
-    for (let i = 0; i < Math.min(cols, 25); i++) { const v = G.log[i], x = 100 + i * 11, y = 36; ctx.fillStyle = v === undefined ? 'rgba(255,255,255,.18)' : v ? '#f2902a' : '#5a5a5a'; ctx.beginPath(); ctx.arc(x, y, 4, 0, 7); ctx.fill(); }
-    for (let i = 0; i < 2; i++) { const x = W - 34 - i * 22, y = H - 40; ctx.globalAlpha = i < G.shots ? 1 : 0.25; ctx.fillStyle = '#c8302a'; ctx.beginPath(); ctx.roundRect(x - 6, y - 16, 12, 24, 3); ctx.fill(); ctx.fillStyle = '#d8a83a'; ctx.fillRect(x - 6, y + 4, 12, 8); ctx.globalAlpha = 1; }
-    if (G.msgT > 0) { ctx.globalAlpha = clamp(G.msgT * 2, 0, 1); PP.text(G.msg, W / 2, H * 0.2, 26, G.msgCol, 'center', 900); ctx.globalAlpha = 1; }
-    if (G.n <= 1 && !frozen && !auto && !G.clays.length) PP.text('Tap a clay to shoot it · two shots per throw', W / 2, H * 0.3, 15, '#fff', 'center', 850);
-    if (!G.clays.length && G.wait > 0 && G.n < ROUNDS && G.n > 0 && !frozen) PP.text('Pull!', W / 2, H * 0.3, 20, 'rgba(255,255,255,.8)', 'center', 900);
-  }
-
-  function pointerDown(p) { if (!G || frozen || auto) return; G.aim = { x: p.x, y: p.y }; shoot(p); }
-  function pointerMove(p) { if (G && p.type === 'mouse') G.aim = { x: p.x, y: p.y }; }
-  function keyDown(code) { if (code === 'Space' && G && G.aim) shoot(G.aim); }
-
-  function demo(n) {
-    mode = n === 2 ? 1 : 0; start(); auto = true; frozen = false;
-    for (let k = 0; k < [0, 230, 300, 250][n]; k++) update(1 / 60);
-    G.log = [1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1].slice(0, [0, 6, 9, 11][n]); G.hits = G.log.filter(Boolean).length; G.n = G.log.length + 1;
-    if (!G.clays.length) launch(); for (let k = 0; k < 25; k++) update(1 / 60);
-    auto = false; G.aim = G.clays[0] ? (() => { const q = proj(G.clays[0].x, G.clays[0].y, G.clays[0].z); return { x: q.x + 30, y: q.y - 10 }; })() : null; frozen = true;
-  }
-  function icon(c, S) {
-    const g = c.createLinearGradient(0, 0, 0, S); g.addColorStop(0, '#4a86c8'); g.addColorStop(0.7, '#d8eaf4'); g.addColorStop(0.71, '#5a9040'); g.addColorStop(1, '#3a7030'); c.fillStyle = g; c.fillRect(0, 0, S, S);
-    const g2 = geo, G2 = G; geo = { f: S, cx: S / 2, hy: S * 0.5 }; G = {};
-    clay(c, { x: 0, y: 1.6, z: 3.2, rot: 0 });
-    for (let k = 0; k < 8; k++) { const a = k * 0.8; c.fillStyle = '#e8702a'; c.fillRect(S / 2 + Math.cos(a) * S * 0.3, S * 0.5 + Math.sin(a) * S * 0.2, S * 0.04, S * 0.025); }
-    c.strokeStyle = '#fff'; c.lineWidth = S * 0.02; c.beginPath(); c.arc(S / 2, S / 2, S * 0.12, 0, 7); c.stroke();
-    geo = g2; G = G2;
-  }
-
-  PP.run({
-    id: GAME_ID,
-    title: 'Clay Shooting',
-    intro: 'Pull! Orange clays fly out over the countryside. Tap them to shoot.\nYou have two shots per throw and twenty-five clays per round.',
-    stats: () => [{ label: 'Best', value: `${store.get(`best${mode}`, 0)}/25`, hi: true }, { label: 'Top points', value: store.get(`score${mode}`, 0) }],
-    choices: () => [{ label: 'Discipline', style: 'cards', value: mode, onChange: i => { mode = i; PP.showMain(); }, options: [{ label: 'Trap', desc: 'Single clays flying away from you' }, { label: 'Skeet', desc: 'Pairs crossing from the high and low houses' }] }],
-    playLabel: 'Pull!',
-    pauseText: () => `${G.hits} of ${G.n} clays`,
-    init() { mode = store.get('mode', 0); },
-    start() { auto = false; frozen = false; store.set('mode', mode); start(); },
-    update, draw, pointerDown, pointerMove, keyDown, demo, icon,
+  segGroup('.seg-btn.disc', 'disc', discipline, function (v) { discipline = v; store('mode', v); landCache = null; updateRecord(); });
+  segGroup('.seg-btn.lvl', 'level', level, function (v) { level = v; store('level', v); updateRecord(); });
+  document.getElementById('btn-solo').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('solo'); });
+  document.getElementById('btn-cpu').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('cpu'); });
+  document.getElementById('btn-duo').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('duo'); });
+  document.getElementById('btn-online').addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick();
+    if (!window.PewPlayLobby) return;
+    window.PewPlayLobby.open({ game: GAME_ID, max: 2, title: 'Play online', gameTitle: 'Clay Shooting', onReady: startOnline, onCancel: openMenu });
   });
+  document.getElementById('btn-pause').addEventListener('click', function (e) { e.currentTarget.blur(); pauseGame(); });
+  var soundBtn = document.getElementById('btn-sound');
+  function syncSound() {
+    soundBtn.setAttribute('aria-pressed', String(!muted));
+    soundBtn.setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+  }
+  soundBtn.addEventListener('click', function (e) {
+    e.currentTarget.blur(); muted = !muted; store('muted', muted); syncSound();
+    if (!muted) sClick();
+  });
+  syncSound(); updateRecord();
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      hiddenSince = performance.now();
+      if (playing && mode !== 'online' && !panelOpen && !(S && S.over)) pauseGame();
+    } else hiddenSince = 0;
+  });
+  window.addEventListener('pagehide', leaveOnline);
+  window.addEventListener('pewplay-theme', function () { landCache = null; });
+
+  /* Screenshot/test hook: arrange(n) puts a live throw on screen with
+     a partly filled scorecard (0 solo Trap, 1 duo Skeet, 2 cpu Trap). */
+  function arrange(n) {
+    discipline = n === 1 ? 1 : 0;
+    mode = n === 1 ? 'duo' : n === 2 ? 'cpu' : 'solo';
+    playing = true; paused = false;
+    startEl.classList.add('hidden');
+    cornerEl.classList.remove('hidden');
+    hidePanel();
+    newMatch(1234567 + n * 999, 0);
+    var pre = [[1, 1, 0, 1, 1, 1, 0, 1], [1, 0, 1, 1, 1, 0], [1, 1, 1, 0, 1, 1]];
+    S.logs[0] = pre[n].slice();
+    S.hits[0] = pre[n].filter(Boolean).length;
+    S.scores[0] = S.hits[0] * 14;
+    if (n > 0) {
+      S.logs[1] = [1, 0, 1, 0, 1, 1].slice(0, pre[n].length - 1);
+      S.hits[1] = S.logs[1].filter(Boolean).length;
+      S.scores[1] = S.hits[1] * 13;
+      S.r = 4;
+    } else S.r = 4;
+    S.phase = 'wait'; S.waitT = 0;
+    launchThrow();
+    for (var i = 0; i < 20; i++) stepSim(1 / 60);
+    S.aim = S.clays[0] ? (function () { var q = proj(S.clays[0].x, S.clays[0].y, S.clays[0].z); return { x: q.x + 26, y: q.y - 8 }; })() : S.aim;
+    draw();
+  }
+  window.__clayShooting = {
+    arrange: arrange,
+    state: function () {
+      return S ? {
+        mode: mode, discipline: discipline, phase: S.phase, r: S.r, turnPos: S.turnPos,
+        curSlot: curSlot(), hits: S.hits.slice(), scores: S.scores.slice(),
+        logs: [S.logs[0].slice(), S.logs[1].slice()], shotsLeft: S.shotsLeft,
+        claysAlive: S.clays.filter(function (c) { return c.alive && !c.counted; }).length,
+        over: S.over, winner: S.winner, panel: panelKind
+      } : null;
+    },
+    clayScreen: function () {
+      if (!S) return null;
+      var c = S.clays.filter(function (x) { return x.alive && !x.counted && S.simT >= x.delay; })[0];
+      if (!c) return null;
+      var q = proj(c.x, c.y, c.z);
+      return { x: (view.ox + q.x * view.s) / view.w, y: (view.oy + q.y * view.s) / view.h };
+    },
+    simulateThrow: simulateThrow, makeThrows: makeThrows
+  };
+
+  /* ---------- main loop (timers + online heartbeat) ---------- */
+  var last = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    var dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (playing && (!paused || mode === 'online') && (!panelOpen || mode === 'online')) {
+      for (var i = timers.length - 1; i >= 0; i--) {
+        timers[i].t -= dt;
+        if (timers[i].t <= 0) { var fn = timers[i].fn; timers.splice(i, 1); fn(); }
+      }
+      if (S && (!S.over || S.phase === 'replay')) stepSim(dt);
+      else if (S) { S.msgT -= dt; S.kick = Math.max(0, S.kick - dt * 5); }
+    }
+    if (mode === 'online' && room && playing) {
+      beatTimer -= dt;
+      if (beatTimer <= 0) { beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} }
+      var silent = (now - lastPeerSeen) / 1000;
+      if (silent > 30 && S && !S.over) { leftAlone('Your rival lost the connection or closed the game.'); lastPeerSeen = now; }
+      else if (silent > 9 && !panelOpen && S && !S.over && !waitingShown) {
+        waitingShown = true;
+        showPanel('Online', 'Waiting…', 'Waiting for your rival…', 'Keep waiting', hidePanel, 'Leave game', openMenu, 'waiting');
+      }
+      if (silent <= 9) waitingShown = false;
+      if (hiddenSince && now - hiddenSince > 15000) openMenu();
+    }
+    draw();
+  }
+  resize();
+  newMatch(987654, 0);
+  playing = false;
+  requestAnimationFrame(frame);
 })();
