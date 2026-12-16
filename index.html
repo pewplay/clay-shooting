@@ -3,12 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#6aa0d0">
+  <meta name="theme-color" content="#5b94cc">
   <title>Clay Shooting</title>
   <script src="ui/pewplay-theme.js"></script>
   <link rel="stylesheet" href="ui/pewplay-ui.css">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="ui/pewplay-estetica.css">
 </head>
 <body>
   <!-- Original PewPlay clay mark: an orange clay with a black underside
@@ -34,8 +33,42 @@
     <canvas id="game" role="img" aria-label="Shooting ground over green hills. Orange clay targets fly out in 3D; tap or click a clay to shoot it. Two shots per throw, twenty-five clays per round. In a duel both shooters face exactly the same clays, taking turns."></canvas>
     <p id="sr-status" class="sr-only" aria-live="polite"></p>
 
-    <div id="corner" class="hidden">
-      <button id="btn-pause" class="pp-iconbtn" type="button" aria-label="Pause">
+    <div id="hud-mode" class="hidden">
+      <div class="mode-name" id="hud-mode-name">Trap · Solo</div>
+      <div class="mode-sub" id="hud-mode-sub">25 clays · two shots per throw</div>
+    </div>
+
+    <div id="scoreboard" class="hidden" aria-live="off">
+      <div class="sb-top">
+        <div class="sb-side left" id="sb-side-l">
+          <div class="sb-name" id="sb-name-l">You</div>
+          <div class="sb-score" id="sb-score-l">0</div>
+          <div class="sb-pts" id="sb-pts-l">0 pts</div>
+        </div>
+        <div class="sb-mid">
+          <span id="sb-disc">TRAP</span><span>25 CLAYS</span>
+          <span class="sb-turn" id="sb-turn"></span>
+          <span class="sb-shells" id="sb-shells" aria-hidden="true"><i></i><i></i></span>
+        </div>
+        <div class="sb-side right" id="sb-side-r">
+          <div class="sb-name" id="sb-name-r">Rival</div>
+          <div class="sb-score" id="sb-score-r">0</div>
+          <div class="sb-pts" id="sb-pts-r">0 pts</div>
+        </div>
+      </div>
+      <div class="sb-card">
+        <div class="sb-dots" id="sb-dots-l"></div>
+        <div class="sb-dots" id="sb-dots-r"></div>
+      </div>
+    </div>
+
+    <div id="ping" class="hidden"><span class="dot">●</span> <span id="ping-ms">– ms</span></div>
+
+    <div class="topbar">
+      <button id="btn-fullscreen" class="pp-iconbtn" type="button" aria-label="Enter fullscreen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="btn-pause" class="pp-iconbtn hidden" type="button" aria-label="Pause">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
       </button>
       <button id="btn-sound" class="pp-iconbtn" type="button" aria-label="Sound on" aria-pressed="true">
@@ -49,7 +82,7 @@
           <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-clay"/></svg>
           <div>
             <h1 id="start-title" class="pp-start-title">Clay Shooting</h1>
-            <p class="pp-start-lead">Pull! Orange clays fly out over the countryside. Tap them to shoot — two shots per throw, 25 clays a round. In a duel you both face exactly the same clays.</p>
+            <p class="pp-start-lead">Pull! Orange clays fly out over the green shooting ground — tap a clay to shoot it, two shots per throw, 25 clays a round. In a duel you both face exactly the same clays, turn and turn about. The red button top-right is fullscreen; online, the ping sits bottom-left.</p>
           </div>
         </header>
         <div class="pp-seg disc-seg" role="group" aria-label="Discipline">
@@ -58,15 +91,15 @@
         </div>
         <div class="pp-modes">
           <article class="pp-mode">
-            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#8fc0e8"/><path d="M0 66Q40 52 80 60T160 56V90H0Z" fill="#5a9040"/><path d="M0 78Q45 68 85 74T160 72V90H0Z" fill="#3a7030"/><ellipse cx="86" cy="34" rx="17" ry="7" fill="#e8762a"/><path d="M69 34a17 7 0 0 0 34 0Z" fill="#1a1a1a"/><g stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round"><circle cx="86" cy="34" r="21"/><path d="M86 6v9M86 53v9M58 34h9M105 34h9"/></g><rect x="8" y="8" width="44" height="16" rx="8" fill="#161622"/><text x="30" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">SOLO</text></svg>
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#8fc0e8"/><path d="M0 66Q40 52 80 60T160 56V90H0Z" fill="#5a9040"/><path d="M0 78Q45 68 85 74T160 72V90H0Z" fill="#3a7030"/><ellipse cx="86" cy="34" rx="17" ry="7" fill="#e8762a"/><path d="M69 34a17 7 0 0 0 34 0Z" fill="#1a1a1a"/><g stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round"><circle cx="86" cy="34" r="21"/><path d="M86 6v9M86 53v9M58 34h9M105 34h9"/></g><rect x="8" y="8" width="44" height="16" rx="3" fill="#23402a"/><text x="30" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">SOLO</text></svg>
             <h2 class="pp-mode-title">Solo round</h2>
-            <p class="pp-mode-text">25 clays against your own best score.</p>
+            <p class="pp-mode-text">25 clays against your own best score, streaks and first-barrel hits earning extra points.</p>
             <button id="btn-solo" class="pp-btn primary" type="button">Pull!</button>
           </article>
           <article class="pp-mode">
-            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#8fc0e8"/><path d="M0 66Q40 52 80 60T160 56V90H0Z" fill="#5a9040"/><path d="M0 78Q45 68 85 74T160 72V90H0Z" fill="#3a7030"/><ellipse cx="58" cy="30" rx="15" ry="6.5" fill="#e8762a"/><path d="M43 30a15 6.5 0 0 0 30 0Z" fill="#1a1a1a"/><ellipse cx="108" cy="42" rx="12" ry="5" fill="#e8762a"/><path d="M96 42a12 5 0 0 0 24 0Z" fill="#1a1a1a"/><circle cx="24" cy="76" r="8" fill="#e8553e"/><rect x="128" y="68" width="16" height="16" rx="4" fill="#2ea8a0"/><rect x="8" y="8" width="38" height="16" rx="8" fill="#161622"/><text x="27" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">CPU</text></svg>
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#8fc0e8"/><path d="M0 66Q40 52 80 60T160 56V90H0Z" fill="#5a9040"/><path d="M0 78Q45 68 85 74T160 72V90H0Z" fill="#3a7030"/><ellipse cx="58" cy="30" rx="15" ry="6.5" fill="#e8762a"/><path d="M43 30a15 6.5 0 0 0 30 0Z" fill="#1a1a1a"/><ellipse cx="108" cy="42" rx="12" ry="5" fill="#e8762a"/><path d="M96 42a12 5 0 0 0 24 0Z" fill="#1a1a1a"/><circle cx="24" cy="76" r="8" fill="#e8553e"/><rect x="128" y="68" width="16" height="16" rx="4" fill="#2ea8a0"/><rect x="8" y="8" width="38" height="16" rx="3" fill="#23402a"/><text x="27" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">CPU</text></svg>
             <h2 class="pp-mode-title">vs Computer</h2>
-            <p class="pp-mode-text">Same clays, turn and turn about. Three levels.</p>
+            <p class="pp-mode-text">The same clays, turn and turn about, at Easy, Normal or Hard.</p>
             <div class="pp-seg" role="group" aria-label="Computer level">
               <button class="seg-btn lvl" type="button" data-level="0">Easy</button>
               <button class="seg-btn lvl" type="button" data-level="1">Normal</button>
@@ -75,15 +108,15 @@
             <button id="btn-cpu" class="pp-btn primary" type="button">Duel</button>
           </article>
           <article class="pp-mode">
-            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#8fc0e8"/><path d="M0 66Q40 52 80 60T160 56V90H0Z" fill="#5a9040"/><path d="M0 78Q45 68 85 74T160 72V90H0Z" fill="#3a7030"/><ellipse cx="80" cy="32" rx="16" ry="7" fill="#e8762a"/><path d="M64 32a16 7 0 0 0 32 0Z" fill="#1a1a1a"/><circle cx="26" cy="76" r="9" fill="#161622"/><text x="26" y="80" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#fff">1</text><rect x="124" y="67" width="18" height="18" rx="5" fill="#161622"/><text x="133" y="80" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#fff">2</text></svg>
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#8fc0e8"/><path d="M0 66Q40 52 80 60T160 56V90H0Z" fill="#5a9040"/><path d="M0 78Q45 68 85 74T160 72V90H0Z" fill="#3a7030"/><ellipse cx="80" cy="32" rx="16" ry="7" fill="#e8762a"/><path d="M64 32a16 7 0 0 0 32 0Z" fill="#1a1a1a"/><circle cx="26" cy="76" r="9" fill="#23402a"/><text x="26" y="80" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#fff">1</text><rect x="124" y="67" width="18" height="18" rx="5" fill="#23402a"/><text x="133" y="80" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#fff">2</text></svg>
             <h2 class="pp-mode-title">2 players</h2>
-            <p class="pp-mode-text">Pass the device each throw, same clays.</p>
+            <p class="pp-mode-text">Pass the device after each throw — same clays for both shooters.</p>
             <button id="btn-duo" class="pp-btn primary" type="button">Duel</button>
           </article>
           <article class="pp-mode">
-            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#2a4a72"/><path d="M0 66Q40 52 80 60T160 56V90H0Z" fill="#2c5a34"/><path d="M0 78Q45 68 85 74T160 72V90H0Z" fill="#1e4226"/><ellipse cx="80" cy="38" rx="15" ry="6.5" fill="#e8762a"/><path d="M65 38a15 6.5 0 0 0 30 0Z" fill="#1a1a1a"/><path d="M62 18a26 26 0 0 1 36 0M69 25a15 15 0 0 1 22 0" fill="none" stroke="#a78bfa" stroke-width="3" stroke-linecap="round"/></svg>
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#8fc0e8"/><path d="M0 66Q40 52 80 60T160 56V90H0Z" fill="#5a9040"/><path d="M0 78Q45 68 85 74T160 72V90H0Z" fill="#3a7030"/><ellipse cx="80" cy="38" rx="15" ry="6.5" fill="#e8762a"/><path d="M65 38a15 6.5 0 0 0 30 0Z" fill="#1a1a1a"/><path d="M62 18a26 26 0 0 1 36 0M69 25a15 15 0 0 1 22 0" fill="none" stroke="#c85a18" stroke-width="3" stroke-linecap="round"/></svg>
             <h2 class="pp-mode-title">Online</h2>
-            <p class="pp-mode-text">Duel a friend with a code, or a quick match.</p>
+            <p class="pp-mode-text">Duel a friend with a room code, or take a quick match. Same clays, ping bottom-left.</p>
             <button id="btn-online" class="pp-btn primary" type="button">Play online</button>
           </article>
         </div>
@@ -111,6 +144,5 @@
   <script src="multiplayer/pewplay-mp.js"></script>
   <script src="multiplayer/pewplay-lobby.js"></script>
   <script src="game.js"></script>
-  <script src="ui/pewplay-estetica.js"></script>
 </body>
 </html>
