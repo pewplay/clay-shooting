@@ -1,9 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Clay Shooting",
-  "description": "Shoot flying clay targets in Trap and Skeet: two shots per throw, 25 clays a round, scorecard at the top. Duel the computer, a friend, or online on the same clays.",
-  "about": "Clay Shooting puts a shotgun in your hands on a sunny shooting ground, with rolling green hills, a line of trees and a wooden fence in front of you. Call pull and an orange clay target flies out across the sky in true 3D, shrinking as it travels away and dropping under gravity. Tap it to fire.\n\nIn Trap, single clays are thrown from a bunker in front of you and fly away at different angles, so you must be quick before they get too small. In Skeet, clays are launched from a high house on the left and a low house on the right, often as pairs that cross each other in mid-air. You have two cartridges for every throw, so a miss with the first barrel can still be saved with the second.\n\nA hit shatters the clay into fragments and a puff of orange dust. Each round has twenty-five clays, and the scorecard at the top centre fills in dot by dot as you go, with both shooters' hits and points either side of the two cartridges you have left for the throw. Hit streaks and first-barrel kills earn extra points.\n\nIn a duel you and your rival take turns on exactly the same clays: every throw is identical for both shooters, so the better shot wins, not the luckier one. Duel the computer at three levels, pass the device to a friend, or play online with a room code or a quick match, with a small ping readout at the bottom left. Most clays hit wins; points break a tie. The red button at the top right switches fullscreen on or off, in the menu too.",
-  "howToPlay": "When a clay flies out, tap or click on it to shoot. You have two shots per throw, shown as cartridges in the scoreboard at the top centre. The clay gets smaller as it flies away, so shoot early. Hit as many of the 25 clays in a round as you can; the scorecard dots fill in orange for a hit and crossed for a loss. In a duel, shooters alternate throw by throw on the same clays.",
+  "seoTitle": "Clay Shooting: Free Trap and Skeet Game Online",
+  "description": "Clay Shooting is a free online game of Trap and Skeet: two shots per throw, 25 clays a round, and duels against the computer or a friend.",
+  "about": "Clay Shooting puts a shotgun in your hands on a sunny shooting ground, with rolling green hills, a line of trees and a wooden fence in front of you. Call pull and an orange clay target flies out across the sky in true 3D, shrinking as it travels away and dropping under gravity. Tap it to fire.\n\nIn Trap, single clays are thrown from a bunker in front of you and fly away at different angles, so you must be quick before they get too small. In Skeet, clays are launched from a high house on the left and a low house on the right, often as pairs that cross each other in mid-air. You have two cartridges for every throw, so a miss with the first barrel can still be saved with the second.\n\nA hit shatters the clay into fragments and a puff of orange dust. Each round has twenty-five clays, and the scorecard at the top centre fills in dot by dot as you go, with both shooters' hits and points either side of the two cartridges you have left for the throw. Hit streaks and first-barrel kills earn extra points.\n\nIn a duel you and your rival take turns on exactly the same clays: every throw is identical for both shooters, so the better shot wins, not the luckier one. Duel the computer at three levels, pass the device to a friend, or play online with a room code or a quick match. Most clays hit wins; points break a tie.",
+  "howToPlay": "The goal of Clay Shooting is to hit as many flying targets as you can in a round of 25. Call pull, then tap or click on the orange clay to fire. You get two shots for every throw. Clays shrink and drop as they travel, so shoot early. Trap sends single clays away from a bunker at different angles. Skeet launches them from a high and a low house, often as crossing pairs.\n\nThe scorecard marks every hit and loss. Hit streaks and first-barrel kills earn extra points. In a duel, shooters take turns on exactly the same clays, and the one with more hits wins, with points breaking a tie. Duel the computer at three levels, a friend on one device, or an online opponent.",
   "controls": [
     {
       "input": "Tap / click",
@@ -38,6 +39,10 @@
   ],
   "faq": [
     {
+      "question": "How do you win a Clay Shooting duel?",
+      "answer": "Hit more clays than your rival across the round. Both of you face identical throws in turn, and if the hit count is level, the points from streaks and first-barrel kills decide it."
+    },
+    {
       "question": "Is Clay Shooting free to play?",
       "answer": "Yes. Clay Shooting is free and runs in your browser, with no download or account."
     },
@@ -51,7 +56,7 @@
     },
     {
       "question": "Can I play Clay Shooting against someone else?",
-      "answer": "Yes. Duel the computer, play 2 players on one device, or go online with a room code or a quick match. Both shooters face exactly the same clays, taking turns throw by throw, and a small ping readout at the bottom left shows your connection speed."
+      "answer": "Yes. Duel the computer, play 2 players on one device, or go online with a room code or a quick match. Both shooters face exactly the same clays, taking turns throw by throw."
     },
     {
       "question": "How do I use fullscreen?",
